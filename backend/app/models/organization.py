@@ -41,3 +41,5 @@ class Organization(Base):
     cpe_devices = relationship("CpeDevice", back_populates="organization")
     inventory_items = relationship("InventoryItem", back_populates="organization")
     credit_transactions = relationship("CustomerCreditTransaction", back_populates="organization")
+    routers = relationship("Router", back_populates="organization")
+    ip_pools = relationship("IpPool", back_populates="organization")

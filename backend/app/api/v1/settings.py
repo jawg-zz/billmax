@@ -12,6 +12,7 @@ from app.dependencies import AdminOnly
 from app.models.settings import OrgSettings
 from app.models.user import User
 from app.services.audit_service import log_audit
+from app.services.sms_service import resolve_sms_config, send_sms_via_config
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -63,6 +64,32 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "api_url": "",
         "api_key": "",
     },
+    # SMS
+    "sms": {
+        "enabled": False,
+        "provider": "generic_http",
+        "sender_id": "",
+        "generic_http": {
+            "url": "",
+            "method": "POST",
+            "headers": {},
+            "body_template": (
+                '{"to": "{phone}", "message": "{message}", "sender": "{sender_id}"}'
+            ),
+            "success_status_codes": "",
+            "success_contains": "",
+        },
+        "africastalking": {
+            "username": "",
+            "api_key": "",
+            "url": "https://api.africastalking.com/version1/messaging",
+        },
+        "twilio": {
+            "account_sid": "",
+            "auth_token": "",
+            "from_number": "",
+        },
+    },
 }
 
 # Keys written by older versions of the API used a flat naming scheme. Map them
@@ -99,6 +126,20 @@ _LEGACY_FLAT_KEYS: dict[str, tuple[str, ...]] = {
     "whatsapp_enabled": ("whatsapp", "enabled"),
     "whatsapp_api_url": ("whatsapp", "api_url"),
     "whatsapp_api_key": ("whatsapp", "api_key"),
+    "sms_enabled": ("sms", "enabled"),
+    "sms_provider": ("sms", "provider"),
+    "sms_sender_id": ("sms", "sender_id"),
+    "sms_api_url": ("sms", "generic_http", "url"),
+    "sms_api_method": ("sms", "generic_http", "method"),
+    "sms_api_headers": ("sms", "generic_http", "headers"),
+    "sms_body_template": ("sms", "generic_http", "body_template"),
+    "sms_success_status_codes": ("sms", "generic_http", "success_status_codes"),
+    "sms_success_contains": ("sms", "generic_http", "success_contains"),
+    "africastalking_username": ("sms", "africastalking", "username"),
+    "africastalking_api_key": ("sms", "africastalking", "api_key"),
+    "twilio_account_sid": ("sms", "twilio", "account_sid"),
+    "twilio_auth_token": ("sms", "twilio", "auth_token"),
+    "twilio_from_number": ("sms", "twilio", "from_number"),
 }
 
 
@@ -123,10 +164,10 @@ def _normalize_config(config: dict[str, Any] | None) -> dict[str, Any]:
         path = _LEGACY_FLAT_KEYS.get(key)
         if not path:
             continue
-        if len(path) == 1:
-            normalized[path[0]] = value
-        else:
-            normalized.setdefault(path[0], {})[path[1]] = value
+        target = normalized
+        for part in path[:-1]:
+            target = target.setdefault(part, {})
+        target[path[-1]] = value
 
     for key, value in config.items():
         if key in _LEGACY_FLAT_KEYS:
@@ -159,6 +200,18 @@ def _organization_payload(user: User) -> dict[str, Any]:
 
 class SettingsUpdate(BaseModel):
     config: dict[str, Any]
+
+
+class SmsTestRequest(BaseModel):
+    to: str = Field(min_length=3)
+    message: str = "This is a test SMS from BillMax."
+    config: dict[str, Any] | None = None
+
+
+class SmsTestResponse(BaseModel):
+    success: bool
+    message: str
+    error: str | None = None
 
 
 @router.get("")
@@ -221,6 +274,56 @@ async def update_settings(
         "message": "Settings saved successfully",
         "config": _resolved_config(settings_row.config),
     }
+
+
+@router.post("/sms/test", response_model=SmsTestResponse)
+async def test_sms_settings(
+    data: SmsTestRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(AdminOnly),
+):
+    """Send a test SMS using the saved SMS gateway configuration.
+
+    Any ``config`` supplied in the request body is merged over the stored
+    settings, so an admin can verify credentials before saving them.
+    """
+    result = await db.execute(
+        select(OrgSettings).where(OrgSettings.organization_id == user.organization_id)
+    )
+    settings_row = result.scalar_one_or_none()
+    stored = _normalize_config(settings_row.config if settings_row else None)
+
+    override = data.config or {}
+    override_sms = override.get("sms") if isinstance(override.get("sms"), dict) else override
+    sms_overrides = _deep_merge(stored.get("sms", {}), override_sms)
+    sms_cfg = resolve_sms_config({"sms": sms_overrides})
+
+    success, error = await send_sms_via_config(sms_cfg, data.to, data.message)
+
+    await log_audit(
+        db,
+        organization_id=user.organization_id,
+        user_id=user.id,
+        action="test",
+        resource_type="sms",
+        resource_id="sms-test",
+        new_values={
+            "provider": sms_cfg.get("provider"),
+            "recipient": data.to,
+            "success": success,
+        },
+    )
+    await db.commit()
+
+    return SmsTestResponse(
+        success=success,
+        message=(
+            "Test SMS sent successfully"
+            if success
+            else "Test SMS failed"
+        ),
+        error=error,
+    )
 
 
 @router.put("/organization")

@@ -12,6 +12,7 @@ from app.models.subscription import Subscription
 from app.provisioning.registry import get_all_backends
 from app.services.email_service import send_email
 from app.services.pdf_service import render_email_template
+from app.services.sms_service import get_sms_config, send_sms
 from app.services.whatsapp_service import send_whatsapp
 
 OVERDUE_DAYS_SUSPEND = 30
@@ -123,6 +124,7 @@ async def process_overdue(
                 Notification.body.contains(invoice.invoice_number),
             )
         )
+        whatsapp_sent = False
         if customer.phone and not existing_notif.scalar_one_or_none():
             whatsapp_sent = await send_whatsapp(
                 db,
@@ -137,6 +139,25 @@ async def process_overdue(
                 "invoice_id": str(invoice.id),
                 "days_overdue": days_overdue,
                 "success": whatsapp_sent,
+            })
+
+        # Fall back to SMS when WhatsApp is unavailable and we have a phone.
+        if customer.phone and not whatsapp_sent:
+            sms_config = await get_sms_config(db, invoice.organization_id)
+            sms_sent = await send_sms(
+                db,
+                organization_id=invoice.organization_id,
+                customer_id=customer.id,
+                recipient=customer.phone,
+                message=whatsapp_text,
+                config=sms_config,
+            )
+            actions.append({
+                "action": "sms_notification",
+                "customer_id": str(customer.id),
+                "invoice_id": str(invoice.id),
+                "days_overdue": days_overdue,
+                "success": sms_sent,
             })
 
         if should_suspend:

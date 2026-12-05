@@ -42,6 +42,7 @@ async def create_subscription(
     # Validate customer and plan belong to this organization
     from app.models.customer import Customer
     from app.models.plan import Plan
+    from app.models.router import Router
     cust = await db.execute(
         select(Customer).where(
             Customer.id == data.customer_id,
@@ -58,6 +59,15 @@ async def create_subscription(
     )
     if not plan.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Plan not found in your organization")
+    if data.router_id:
+        router_check = await db.execute(
+            select(Router).where(
+                Router.id == data.router_id,
+                Router.organization_id == user.organization_id,
+            )
+        )
+        if not router_check.scalar_one_or_none():
+            raise HTTPException(status_code=404, detail="Router not found in your organization")
     sub = await service.create(data, organization_id=user.organization_id)
     await log_audit(db, organization_id=user.organization_id, user_id=user.id,
                      action="create", resource_type="subscription", resource_id=str(sub.id),
@@ -109,6 +119,17 @@ async def update_subscription(
         # If reactivating from cancelled, reject
         if current_sub.status == "cancelled":
             raise HTTPException(status_code=400, detail="Cannot update a cancelled subscription")
+
+    if data.router_id is not None:
+        from app.models.router import Router
+        router_check = await db.execute(
+            select(Router).where(
+                Router.id == data.router_id,
+                Router.organization_id == user.organization_id,
+            )
+        )
+        if not router_check.scalar_one_or_none():
+            raise HTTPException(status_code=404, detail="Router not found in your organization")
 
     service = SubscriptionService(db)
     updated = await service.update(subscription_id, data, user.organization_id)

@@ -44,6 +44,24 @@ class Settings(BaseSettings):
     WHATSAPP_API_KEY: str = ""
     NOTIFICATION_EMAIL: str = ""
 
+    SMS_ENABLED: bool = False
+    SMS_PROVIDER: str = "generic_http"
+    SMS_SENDER_ID: str = ""
+    SMS_API_URL: str = ""
+    SMS_API_METHOD: str = "POST"
+    SMS_API_HEADERS: str = ""
+    SMS_BODY_TEMPLATE: str = (
+        '{"to": "{phone}", "message": "{message}", "sender": "{sender_id}"}'
+    )
+    SMS_SUCCESS_STATUS_CODES: str = ""
+    SMS_SUCCESS_CONTAINS: str = ""
+    AFRICASTALKING_USERNAME: str = ""
+    AFRICASTALKING_API_KEY: str = ""
+    AFRICASTALKING_URL: str = "https://api.africastalking.com/version1/messaging"
+    TWILIO_ACCOUNT_SID: str = ""
+    TWILIO_AUTH_TOKEN: str = ""
+    TWILIO_FROM_NUMBER: str = ""
+
     PORTAL_URL: str = ""
 
 
@@ -93,6 +111,21 @@ class Settings(BaseSettings):
             "whatsapp.enabled": "WHATSAPP_ENABLED",
             "whatsapp.api_url": "WHATSAPP_API_URL",
             "whatsapp.api_key": "WHATSAPP_API_KEY",
+            "sms.enabled": "SMS_ENABLED",
+            "sms.provider": "SMS_PROVIDER",
+            "sms.sender_id": "SMS_SENDER_ID",
+            "sms.generic_http.url": "SMS_API_URL",
+            "sms.generic_http.method": "SMS_API_METHOD",
+            "sms.generic_http.headers": "SMS_API_HEADERS",
+            "sms.generic_http.body_template": "SMS_BODY_TEMPLATE",
+            "sms.generic_http.success_status_codes": "SMS_SUCCESS_STATUS_CODES",
+            "sms.generic_http.success_contains": "SMS_SUCCESS_CONTAINS",
+            "sms.africastalking.username": "AFRICASTALKING_USERNAME",
+            "sms.africastalking.api_key": "AFRICASTALKING_API_KEY",
+            "sms.africastalking.url": "AFRICASTALKING_URL",
+            "sms.twilio.account_sid": "TWILIO_ACCOUNT_SID",
+            "sms.twilio.auth_token": "TWILIO_AUTH_TOKEN",
+            "sms.twilio.from_number": "TWILIO_FROM_NUMBER",
             "portal_url": "PORTAL_URL",
             "notification_email": "NOTIFICATION_EMAIL",
         }

@@ -6,7 +6,9 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.logging_config import get_logger
 from app.models.customer import Customer
+from app.models.customer_credit import CustomerCreditTransaction
 from app.models.invoice import Invoice, InvoiceItem
 from app.models.subscription import Subscription
 from app.models.notification import Notification
@@ -17,6 +19,8 @@ from app.services.pdf_service import render_email_template, render_invoice_pdf
 from app.services.email_service import send_email
 from app.services.sequence_service import next_invoice_number
 from app.services.tax import calculate_total_with_vat
+
+logger = get_logger("services.invoice")
 
 
 class InvoiceService:
@@ -34,7 +38,8 @@ class InvoiceService:
                 Customer.organization_id == organization_id,
             )
         )
-        if not cust_result.scalar_one_or_none():
+        customer = cust_result.scalar_one_or_none()
+        if not customer:
             raise HTTPException(
                 status_code=404, detail="Customer not found in your organization"
             )
@@ -103,6 +108,41 @@ class InvoiceService:
         invoice.total = round(invoice.subtotal + invoice.vat_amount, 2)
         invoice.balance_due = invoice.total
 
+        # Auto-apply any positive customer credit balance to the new invoice.
+        credit_available = round(float(customer.wallet_balance or 0.0), 2)
+        if credit_available > 0 and float(invoice.balance_due) > 0:
+            applied = round(min(credit_available, float(invoice.balance_due)), 2)
+            customer.wallet_balance = round(credit_available - applied, 2)
+            invoice.balance_due = round(float(invoice.balance_due) - applied, 2)
+            if float(invoice.balance_due) <= 0:
+                invoice.balance_due = 0.0
+                invoice.status = "paid"
+            else:
+                invoice.status = "partially_paid"
+
+            self.db.add(
+                Payment(
+                    organization_id=organization_id,
+                    customer_id=customer.id,
+                    invoice_id=invoice.id,
+                    amount=applied,
+                    payment_method="credit_balance",
+                    status="completed",
+                    notes="Auto-applied from customer credit balance",
+                )
+            )
+            self.db.add(
+                CustomerCreditTransaction(
+                    customer_id=customer.id,
+                    organization_id=organization_id,
+                    amount=applied,
+                    balance_after=float(customer.wallet_balance),
+                    transaction_type="debit",
+                    description=f"Credit applied to invoice {invoice.invoice_number}",
+                    reference_id=invoice.invoice_number,
+                )
+            )
+
         await self.db.commit()
         await self.db.refresh(invoice)
         return invoice
@@ -165,11 +205,15 @@ class InvoiceService:
         if not invoice:
             return None
 
+        previous_balance = float(invoice.balance_due)
+        applied = round(min(float(amount), previous_balance), 2)
+        overpayment = round(max(0.0, float(amount) - previous_balance), 2)
+
         payment = Payment(
             organization_id=invoice.organization_id,
             customer_id=invoice.customer_id,
             invoice_id=invoice.id,
-            amount=amount,
+            amount=applied,
             payment_method=payment_method,
             transaction_code=transaction_code,
             status="completed",
@@ -177,15 +221,32 @@ class InvoiceService:
         )
         self.db.add(payment)
 
-        previous_balance = float(invoice.balance_due)
-        invoice.balance_due = max(0.0, previous_balance - amount)
-        overpayment = max(0.0, amount - previous_balance)
+        invoice.balance_due = round(max(0.0, previous_balance - applied), 2)
         if invoice.balance_due == 0.0:
             invoice.status = "paid"
-            if overpayment > 0:
-                payment.notes = (notes or "") + f" (Overpayment of {overpayment:.2f} KES)"
         elif invoice.status != "partially_paid":
             invoice.status = "partially_paid"
+
+        # Any amount beyond the invoice balance is held as customer credit.
+        if overpayment > 0:
+            cust_result = await self.db.execute(
+                select(Customer).where(Customer.id == invoice.customer_id)
+            )
+            customer = cust_result.scalar_one_or_none()
+            if customer is not None:
+                new_balance = round(float(customer.wallet_balance or 0.0) + overpayment, 2)
+                customer.wallet_balance = new_balance
+                self.db.add(
+                    CustomerCreditTransaction(
+                        customer_id=customer.id,
+                        organization_id=invoice.organization_id,
+                        amount=overpayment,
+                        balance_after=new_balance,
+                        transaction_type="credit",
+                        description=f"Overpayment on invoice {invoice.invoice_number}",
+                        reference_id=transaction_code or invoice.invoice_number,
+                    )
+                )
 
         await self.db.commit()
         await self.db.refresh(payment)
@@ -196,10 +257,155 @@ class InvoiceService:
             )
             sub = sub_result.scalar_one_or_none()
             if sub and sub.status == "suspended":
-                sub.status = "active"
-                await self.db.commit()
+                # Restore internet access immediately once the invoice is cleared.
+                from app.services.provisioning_service import restore_subscription
+
+                try:
+                    await restore_subscription(
+                        self.db, sub.id, invoice.organization_id
+                    )
+                except Exception as exc:  # pragma: no cover - defensive
+                    logger.warning(
+                        "Failed to auto-restore subscription %s: %s", sub.id, exc
+                    )
+                    sub.status = "active"
+                    await self.db.commit()
 
         return payment
+
+    async def allocate_payment(
+        self,
+        organization_id: uuid.UUID,
+        customer_id: uuid.UUID,
+        amount: float,
+        payment_method: str,
+        transaction_code: str | None = None,
+        notes: str | None = None,
+        preferred_invoice_id: uuid.UUID | None = None,
+    ) -> dict:
+        """Allocate a payment across a customer's unpaid invoices.
+
+        The preferred invoice is settled first (when supplied), then the
+        remaining amount is applied to unpaid invoices oldest-first. Any
+        remainder is credited to the customer's wallet. Suspended
+        subscriptions are reactivated once their invoices are cleared.
+        """
+        amount = round(float(amount or 0.0), 2)
+        summary = {
+            "applied_amount": 0.0,
+            "credited_amount": 0.0,
+            "paid_invoice_ids": [],
+            "remaining_amount": amount,
+        }
+        if amount <= 0:
+            return summary
+
+        cust_result = await self.db.execute(
+            select(Customer).where(
+                Customer.id == customer_id,
+                Customer.organization_id == organization_id,
+            )
+        )
+        customer = cust_result.scalar_one_or_none()
+        if not customer:
+            return summary
+
+        invoices_result = await self.db.execute(
+            select(Invoice)
+            .where(
+                Invoice.organization_id == organization_id,
+                Invoice.customer_id == customer_id,
+                Invoice.balance_due > 0,
+                Invoice.status.in_(["sent", "overdue", "partially_paid"]),
+            )
+            .order_by(Invoice.due_date.asc(), Invoice.created_at.asc())
+        )
+        invoices = list(invoices_result.scalars().all())
+        if preferred_invoice_id:
+            invoices.sort(key=lambda inv: 0 if inv.id == preferred_invoice_id else 1)
+
+        remaining = amount
+        touched_subscriptions: set[uuid.UUID] = set()
+        for invoice in invoices:
+            if remaining <= 0:
+                break
+            balance_due = round(float(invoice.balance_due or 0.0), 2)
+            if balance_due <= 0:
+                continue
+
+            applied = round(min(remaining, balance_due), 2)
+            invoice.balance_due = round(balance_due - applied, 2)
+            if invoice.balance_due <= 0:
+                invoice.balance_due = 0.0
+                invoice.status = "paid"
+                if invoice.subscription_id:
+                    touched_subscriptions.add(invoice.subscription_id)
+            else:
+                invoice.status = "partially_paid"
+
+            self.db.add(
+                Payment(
+                    organization_id=organization_id,
+                    customer_id=customer_id,
+                    invoice_id=invoice.id,
+                    amount=applied,
+                    payment_method=payment_method,
+                    transaction_code=transaction_code,
+                    status="completed",
+                    notes=notes,
+                )
+            )
+            summary["paid_invoice_ids"].append(invoice.id)
+            summary["applied_amount"] = round(summary["applied_amount"] + applied, 2)
+            remaining = round(remaining - applied, 2)
+
+        summary["remaining_amount"] = round(remaining, 2)
+
+        if remaining > 0:
+            new_balance = round(float(customer.wallet_balance or 0.0) + remaining, 2)
+            customer.wallet_balance = new_balance
+            self.db.add(
+                CustomerCreditTransaction(
+                    customer_id=customer.id,
+                    organization_id=organization_id,
+                    amount=remaining,
+                    balance_after=new_balance,
+                    transaction_type="credit",
+                    description="Unallocated payment credited to wallet",
+                    reference_id=transaction_code,
+                )
+            )
+            summary["credited_amount"] = remaining
+
+        await self.db.commit()
+
+        for subscription_id in touched_subscriptions:
+            outstanding = await self.db.execute(
+                select(func.count()).where(
+                    Invoice.subscription_id == subscription_id,
+                    Invoice.balance_due > 0,
+                    Invoice.status.in_(["sent", "overdue", "partially_paid"]),
+                )
+            )
+            if (outstanding.scalar() or 0) > 0:
+                continue
+            sub_result = await self.db.execute(
+                select(Subscription).where(Subscription.id == subscription_id)
+            )
+            sub = sub_result.scalar_one_or_none()
+            if sub and sub.status == "suspended":
+                from app.services.provisioning_service import restore_subscription
+
+                try:
+                    await restore_subscription(self.db, sub.id, organization_id)
+                except Exception as exc:  # pragma: no cover - defensive
+                    logger.warning(
+                        "Failed to auto-restore subscription %s: %s", sub.id, exc
+                    )
+                    sub.status = "active"
+                    await self.db.commit()
+
+        return summary
 
     async def send_invoice_email(
         self, invoice_id: uuid.UUID, organization_id: uuid.UUID

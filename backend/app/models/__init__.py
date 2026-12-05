@@ -1,6 +1,7 @@
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.customer import Customer
+from app.models.customer_credit import CustomerCreditTransaction
 from app.models.plan import Plan
 from app.models.subscription import Subscription
 from app.models.invoice import Invoice, InvoiceItem
@@ -21,6 +22,7 @@ __all__ = [
     "Organization",
     "User",
     "Customer",
+    "CustomerCreditTransaction",
     "Plan",
     "Subscription",
     "Invoice",

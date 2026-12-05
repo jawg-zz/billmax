@@ -35,7 +35,28 @@ class CustomerRead(CustomerBase):
     id: uuid.UUID
     organization_id: uuid.UUID
     status: str
+    wallet_balance: float = 0.0
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class CustomerCreditTransactionRead(BaseModel):
+    id: uuid.UUID
+    customer_id: uuid.UUID
+    organization_id: uuid.UUID
+    amount: float
+    balance_after: float
+    transaction_type: str
+    description: str | None = None
+    reference_id: str | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class CustomerCreditBalanceRead(BaseModel):
+    customer_id: uuid.UUID
+    wallet_balance: float
+    credit_balance: float

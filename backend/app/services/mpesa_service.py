@@ -86,14 +86,29 @@ async def _apply_completed_payment(
     )
 
 
+async def _apply_completed_side_effects(
+    db: AsyncSession,
+    mpesa_tx: MpesaTransaction,
+    notes: str,
+) -> None:
+    """Apply invoice payments and issue hotspot vouchers for a completed payment."""
+    await _apply_completed_payment(db, mpesa_tx, notes=notes)
+    from app.services.hotspot_service import issue_voucher_for_transaction
+
+    await issue_voucher_for_transaction(db, mpesa_tx)
+
+
 async def initiate_stk_push(
     db: AsyncSession,
     organization_id: uuid.UUID,
     invoice_id: uuid.UUID | None,
-    customer_id: uuid.UUID,
+    customer_id: uuid.UUID | None,
     phone: str,
     amount: float,
     client: "DarajaClient",
+    *,
+    payment_reference: str | None = None,
+    raw_request: dict | None = None,
 ) -> dict:
     # --- Validation ---
     if amount <= 0:
@@ -110,16 +125,17 @@ async def initiate_stk_push(
             "error": f"STK Push amount exceeds maximum of KES {MAX_STK_AMOUNT:,.0f}. Use a different payment method for larger amounts.",
         }
 
-    # Verify customer belongs to this organization
-    result = await db.execute(
-        select(Customer).where(
-            Customer.id == customer_id,
-            Customer.organization_id == organization_id,
+    # Verify customer belongs to this organization (public purchases have none)
+    if customer_id is not None:
+        result = await db.execute(
+            select(Customer).where(
+                Customer.id == customer_id,
+                Customer.organization_id == organization_id,
+            )
         )
-    )
-    customer = result.scalar_one_or_none()
-    if not customer:
-        return {"success": False, "error": "Customer not found"}
+        customer = result.scalar_one_or_none()
+        if not customer:
+            return {"success": False, "error": "Customer not found"}
 
     # If invoice specified, verify it and validate amount against balance
     invoice_ref = ""
@@ -142,7 +158,14 @@ async def initiate_stk_push(
                 "error": f"Amount (KES {amount:,.2f}) exceeds invoice balance of KES {balance_due:,.2f}",
             }
 
-    account_ref = invoice_ref or f"CUST{customer.id.hex[:8].upper()}"
+    if invoice_ref:
+        account_ref = invoice_ref
+    elif payment_reference:
+        account_ref = payment_reference
+    elif customer_id is not None:
+        account_ref = f"CUST{customer_id.hex[:8].upper()}"
+    else:
+        account_ref = "HOTSPOT"
 
     # Normalize phone to international format for Safaricom API
     phone = _normalize_phone(phone)
@@ -167,22 +190,26 @@ async def initiate_stk_push(
             "error": f"Unexpected error: {str(e)[:200]}",
         }
 
+    request_details: dict = dict(raw_request or {})
+    if invoice_id:
+        request_details.setdefault("invoice_id", str(invoice_id))
+    if customer_id is not None:
+        request_details.setdefault("customer_id", str(customer_id))
+    if payment_reference:
+        request_details.setdefault("payment_reference", payment_reference)
+
     mpesa_tx = MpesaTransaction(
         organization_id=organization_id,
         type="stk_push",
         phone_number=phone,
         amount=amount,
         account_reference=account_ref,
+        payment_reference=payment_reference,
         merchant_request_id=daraja_resp.get("MerchantRequestID"),
         checkout_request_id=daraja_resp.get("CheckoutRequestID"),
         response_code=daraja_resp.get("ResponseCode"),
         response_description=daraja_resp.get("ResponseDescription"),
-        raw_request={
-            "invoice_id": str(invoice_id),
-            "customer_id": str(customer_id),
-        }
-        if invoice_id
-        else {"customer_id": str(customer_id)},
+        raw_request=request_details,
         status="pending",
         customer_id=customer_id,
         invoice_id=invoice_id,
@@ -242,7 +269,7 @@ async def handle_stk_callback(
                 mpesa_tx.receipt_number = receipt
                 mpesa_tx.transaction_id = receipt
 
-            await _apply_completed_payment(
+            await _apply_completed_side_effects(
                 db, mpesa_tx, notes="Auto-matched from STK callback"
             )
         elif new_status == "cancelled":
@@ -571,7 +598,7 @@ async def query_transaction_status(
             if receipt:
                 mpesa_tx.receipt_number = receipt
                 mpesa_tx.transaction_id = receipt
-            await _apply_completed_payment(
+            await _apply_completed_side_effects(
                 db, mpesa_tx, notes="Auto-matched from M-Pesa status query"
             )
 
@@ -692,7 +719,7 @@ async def reconcile_pending(
                     if receipt:
                         tx.receipt_number = receipt
                         tx.transaction_id = receipt
-                    await _apply_completed_payment(
+                    await _apply_completed_side_effects(
                         db, tx, notes="Auto-matched from M-Pesa reconciliation"
                     )
                 results.append({"id": str(tx.id), "status": new_status})

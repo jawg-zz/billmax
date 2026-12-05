@@ -29,6 +29,7 @@ const navSections = [
     items: [
       { to: "/invoices", label: "Invoices", icon: Receipt, roles: ["admin", "billing"] },
       { to: "/mpesa", label: "M-Pesa", icon: Phone, roles: ["admin", "billing"] },
+      { to: "/hotspot/vouchers", label: "Hotspot Vouchers", icon: Wifi, roles: ["admin", "billing"] },
     ],
   },
   {

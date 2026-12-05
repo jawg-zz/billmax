@@ -43,3 +43,4 @@ class Organization(Base):
     credit_transactions = relationship("CustomerCreditTransaction", back_populates="organization")
     routers = relationship("Router", back_populates="organization")
     ip_pools = relationship("IpPool", back_populates="organization")
+    hotspot_vouchers = relationship("HotspotVoucher", back_populates="organization")

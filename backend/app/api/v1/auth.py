@@ -52,6 +52,7 @@ async def list_users(
 ):
     result = await db.execute(
         select(UserModel)
+        .where(UserModel.organization_id == user.organization_id)
         .order_by(UserModel.created_at.desc())
         .offset(skip).limit(limit)
     )

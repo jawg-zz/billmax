@@ -1,6 +1,7 @@
 import uuid
 from datetime import date, datetime
 
+from fastapi import HTTPException
 from sqlalchemy import select, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +28,31 @@ class InvoiceService:
         data: InvoiceCreate,
         organization_id: uuid.UUID,
     ) -> Invoice:
+        cust_result = await self.db.execute(
+            select(Customer).where(
+                Customer.id == data.customer_id,
+                Customer.organization_id == organization_id,
+            )
+        )
+        if not cust_result.scalar_one_or_none():
+            raise HTTPException(
+                status_code=404, detail="Customer not found in your organization"
+            )
+
+        if data.subscription_id:
+            sub_result = await self.db.execute(
+                select(Subscription).where(
+                    Subscription.id == data.subscription_id,
+                    Subscription.organization_id == organization_id,
+                    Subscription.customer_id == data.customer_id,
+                )
+            )
+            if not sub_result.scalar_one_or_none():
+                raise HTTPException(
+                    status_code=404,
+                    detail="Subscription not found in your organization",
+                )
+
         subtotal = sum(item.unit_price * item.quantity for item in data.items)
         total, vat_amount = calculate_total_with_vat(subtotal)
 

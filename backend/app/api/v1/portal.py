@@ -23,6 +23,7 @@ from pydantic import BaseModel
 class PortalLoginRequest(BaseModel):
     phone: str
     password: str
+    org_id: uuid.UUID | None = None
 
 class PortalTicketCreate(BaseModel):
     subject: str
@@ -39,18 +40,26 @@ async def portal_login(
     data: PortalLoginRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(Customer).where(Customer.phone == data.phone)
-    )
+    query = select(Customer).where(Customer.phone == data.phone)
+    if data.org_id:
+        query = query.where(Customer.organization_id == data.org_id)
+    result = await db.execute(query)
     customers = result.scalars().all()
-    # In multi-org, phone may match across orgs — try each
-    customer = None
-    for c in customers:
-        if c.portal_password and verify_password(data.password, c.portal_password):
-            customer = c
-            break
-    if not customer:
+    # In multi-org, phone may match across orgs. If credentials match multiple
+    # organizations, require explicit org scoping rather than taking the first row.
+    matching = [
+        c
+        for c in customers
+        if c.portal_password and verify_password(data.password, c.portal_password)
+    ]
+    if not matching:
         raise HTTPException(status_code=401, detail="Invalid phone or password")
+    if len(matching) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail="Account exists in multiple organizations. Please specify org_id to log in.",
+        )
+    customer = matching[0]
 
     if customer.status not in ("active", "suspended"):
         if customer.status == "pending":
@@ -221,7 +230,9 @@ async def portal_usage(
     sub = result.scalar_one_or_none()
     if not sub:
         return {"usage": None}
-    usage = await get_subscription_current_usage(db, sub.id)
+    usage = await get_subscription_current_usage(
+        db, sub.id, organization_id=customer.organization_id
+    )
     return {"usage": usage}
 
 

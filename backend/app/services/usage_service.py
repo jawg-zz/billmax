@@ -72,7 +72,10 @@ async def get_usage_summary(
     summaries = []
     for row in rows:
         sub_result = await db.execute(
-            select(Subscription).where(Subscription.id == row.subscription_id)
+            select(Subscription).where(
+                Subscription.id == row.subscription_id,
+                Subscription.organization_id == organization_id,
+            )
         )
         sub = sub_result.scalar_one_or_none()
         if not sub:
@@ -115,38 +118,43 @@ async def get_subscription_current_usage(
     db: AsyncSession,
     subscription_id: uuid.UUID,
     days: int = 30,
-) -> dict:
+    organization_id: uuid.UUID | None = None,
+) -> dict | None:
+    sub_query = select(Subscription).where(Subscription.id == subscription_id)
+    if organization_id is not None:
+        sub_query = sub_query.where(Subscription.organization_id == organization_id)
+    sub_result = await db.execute(sub_query)
+    sub = sub_result.scalar_one_or_none()
+    if not sub:
+        return None
+
     since = datetime.now(timezone.utc) - timedelta(days=days)
-    result = await db.execute(
-        select(
-            func.sum(UsageRecord.download_bytes).label("download_bytes"),
-            func.sum(UsageRecord.upload_bytes).label("upload_bytes"),
-            func.sum(UsageRecord.total_bytes).label("total_bytes"),
-        ).where(
-            UsageRecord.subscription_id == subscription_id,
-            UsageRecord.created_at >= since,
-        )
+    usage_query = select(
+        func.sum(UsageRecord.download_bytes).label("download_bytes"),
+        func.sum(UsageRecord.upload_bytes).label("upload_bytes"),
+        func.sum(UsageRecord.total_bytes).label("total_bytes"),
+    ).where(
+        UsageRecord.subscription_id == sub.id,
+        UsageRecord.created_at >= since,
     )
+    if organization_id is not None:
+        usage_query = usage_query.where(UsageRecord.organization_id == organization_id)
+    result = await db.execute(usage_query)
     row = result.one()
     download_gb = (row.download_bytes or 0) / (1024**3)
     upload_gb = (row.upload_bytes or 0) / (1024**3)
     total_gb = (row.total_bytes or 0) / (1024**3)
 
-    sub_result = await db.execute(
-        select(Subscription).where(Subscription.id == subscription_id)
-    )
-    sub = sub_result.scalar_one_or_none()
     data_cap_gb = None
-    if sub:
-        plan_result = await db.execute(select(Plan).where(Plan.id == sub.plan_id))
-        plan = plan_result.scalar_one_or_none()
-        if plan and plan.data_cap_gb:
-            data_cap_gb = float(plan.data_cap_gb)
+    plan_result = await db.execute(select(Plan).where(Plan.id == sub.plan_id))
+    plan = plan_result.scalar_one_or_none()
+    if plan and plan.data_cap_gb:
+        data_cap_gb = float(plan.data_cap_gb)
 
     usage_percent = round(total_gb / data_cap_gb * 100, 1) if data_cap_gb and data_cap_gb > 0 else 0
 
     return {
-        "subscription_id": str(subscription_id),
+        "subscription_id": str(sub.id),
         "download_gb": round(download_gb, 2),
         "upload_gb": round(upload_gb, 2),
         "total_gb": round(total_gb, 2),

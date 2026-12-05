@@ -7,7 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.dependencies import AdminOnly, AnyStaff
 from app.models.user import User
-from app.schemas.customer import CustomerCreate, CustomerRead, CustomerUpdate
+from app.schemas.customer import (
+    CustomerCreate,
+    CustomerCreditBalanceRead,
+    CustomerCreditTransactionRead,
+    CustomerRead,
+    CustomerUpdate,
+)
 from app.services.audit_service import log_audit
 from app.services.customer_service import CustomerService
 
@@ -179,3 +185,34 @@ async def delete_customer(
                        "Cancel all subscriptions and resolve all invoices first.",
             )
         raise
+
+
+@router.get("/{customer_id}/credit", response_model=CustomerCreditBalanceRead)
+@router.get("/{customer_id}/wallet", response_model=CustomerCreditBalanceRead)
+async def get_customer_credit(
+    customer_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(AnyStaff),
+):
+    service = CustomerService(db)
+    balance = await service.get_credit_balance(customer_id, user.organization_id)
+    return {
+        "customer_id": customer_id,
+        "wallet_balance": balance,
+        "credit_balance": balance,
+    }
+
+
+@router.get("/{customer_id}/credit-history", response_model=list[CustomerCreditTransactionRead])
+@router.get("/{customer_id}/credit/transactions", response_model=list[CustomerCreditTransactionRead])
+@router.get("/{customer_id}/wallet/transactions", response_model=list[CustomerCreditTransactionRead])
+async def get_customer_credit_history(
+    customer_id: uuid.UUID,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(AnyStaff),
+):
+    service = CustomerService(db)
+    await service.get(customer_id, user.organization_id)
+    return await service.get_credit_history(customer_id, user.organization_id, skip=skip, limit=limit)

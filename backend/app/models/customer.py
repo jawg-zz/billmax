@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, Numeric, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -33,6 +33,9 @@ class Customer(Base):
     )
     mpesa_phone: Mapped[str | None] = mapped_column(String(20))
     portal_password: Mapped[str | None] = mapped_column(String(255))
+    wallet_balance: Mapped[float] = mapped_column(
+        Numeric(12, 2), default=0.0, server_default="0", nullable=False
+    )
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -47,3 +50,14 @@ class Customer(Base):
     payments = relationship("Payment", back_populates="customer")
     tickets = relationship("Ticket", back_populates="customer")
     cpe_devices = relationship("CpeDevice", back_populates="customer")
+    credit_transactions = relationship(
+        "CustomerCreditTransaction", back_populates="customer", cascade="all, delete-orphan"
+    )
+
+    @property
+    def credit_balance(self) -> float:
+        return float(self.wallet_balance or 0.0)
+
+    @credit_balance.setter
+    def credit_balance(self, value: float) -> None:
+        self.wallet_balance = value

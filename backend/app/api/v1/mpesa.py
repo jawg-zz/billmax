@@ -53,9 +53,9 @@ async def stk_callback(request: Request, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/c2b/validation")
-async def c2b_validation(request: Request):
+async def c2b_validation(request: Request, db: AsyncSession = Depends(get_db)):
     body = await request.json()
-    return await handle_c2b_validation(body)
+    return await handle_c2b_validation(db, body)
 
 
 @router.post("/c2b/confirmation")

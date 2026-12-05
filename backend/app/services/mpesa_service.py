@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -10,6 +10,7 @@ from app.models.customer import Customer
 from app.models.invoice import Invoice
 from app.models.mpesa import MpesaTransaction
 from app.models.organization import Organization
+from app.models.settings import OrgSettings
 from app.services.invoice_service import InvoiceService
 from app.logging_config import get_logger
 
@@ -257,91 +258,251 @@ async def handle_stk_callback(
         return {"success": False, "error": str(e)}
 
 
+def _phone_variants(phone: str) -> set[str]:
+    """Return the common representations of a Kenyan phone number."""
+    cleaned = "".join(c for c in (phone or "") if c.isdigit())
+    if not cleaned:
+        return set()
+
+    variants = {cleaned}
+    if cleaned.startswith("254") and len(cleaned) >= 12:
+        local = cleaned[3:]
+        variants.add(local)
+        variants.add("0" + local)
+    elif cleaned.startswith("0") and len(cleaned) >= 10:
+        variants.add("254" + cleaned[1:])
+        variants.add(cleaned[1:])
+    else:
+        variants.add("0" + cleaned[-9:])
+        variants.add(cleaned[-9:])
+    return variants
+
+
+async def _resolve_organization_by_shortcode(
+    db: AsyncSession,
+    shortcode: str | None,
+) -> Organization | None:
+    """Resolve the organization that owns a C2B business shortcode."""
+    shortcode = str(shortcode or "").strip()
+    if shortcode:
+        rows = (await db.execute(select(OrgSettings))).scalars().all()
+        for row in rows:
+            config = row.config or {}
+            mpesa_config = config.get("mpesa")
+            stored = None
+            if isinstance(mpesa_config, dict):
+                stored = mpesa_config.get("shortcode")
+            if stored in (None, ""):
+                stored = config.get("mpesa_shortcode")
+            if stored not in (None, "") and str(stored).strip() == shortcode:
+                org = await db.get(Organization, row.organization_id)
+                if org:
+                    return org
+
+        if (
+            settings.MPESA_SHORTCODE
+            and str(settings.MPESA_SHORTCODE).strip() == shortcode
+        ):
+            orgs = (await db.execute(select(Organization))).scalars().all()
+            if len(orgs) == 1:
+                return orgs[0]
+
+    # Fall back to the sole organization when no shortcode mapping exists,
+    # which keeps single-tenant deployments working out of the box.
+    orgs = (await db.execute(select(Organization))).scalars().all()
+    if len(orgs) == 1:
+        return orgs[0]
+    return None
+
+
+async def _customer_from_account_reference(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    reference: str,
+) -> Customer | None:
+    token = (reference or "").strip().upper()
+    if not token.startswith("CUST") or len(token) <= 4:
+        return None
+    token = token[4:]
+
+    result = await db.execute(
+        select(Customer).where(Customer.organization_id == organization_id)
+    )
+    for customer in result.scalars().all():
+        if customer.id.hex.upper().startswith(token):
+            return customer
+    return None
+
+
+async def _match_c2b_customer(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    bill_ref: str | None,
+    msisdn: str | None,
+) -> tuple[Customer | None, Invoice | None]:
+    """Match a C2B payment to a customer and, optionally, a named invoice."""
+    bill_ref = (bill_ref or "").strip()
+
+    if bill_ref:
+        invoice_result = await db.execute(
+            select(Invoice).where(
+                Invoice.organization_id == organization_id,
+                Invoice.invoice_number == bill_ref,
+            )
+        )
+        invoice = invoice_result.scalar_one_or_none()
+        if invoice:
+            customer = await db.get(Customer, invoice.customer_id)
+            if customer and customer.organization_id == organization_id:
+                return customer, invoice
+
+        customer = await _customer_from_account_reference(
+            db, organization_id, bill_ref
+        )
+        if customer:
+            return customer, None
+
+    for candidate in (msisdn, bill_ref):
+        variants = _phone_variants(candidate or "")
+        if not variants:
+            continue
+        clauses = []
+        for variant in variants:
+            clauses.append(Customer.phone == variant)
+            clauses.append(Customer.mpesa_phone == variant)
+        result = await db.execute(
+            select(Customer).where(
+                Customer.organization_id == organization_id,
+                or_(*clauses),
+            )
+        )
+        customer = result.scalars().first()
+        if customer:
+            return customer, None
+
+    return None, None
+
+
 async def handle_c2b_confirmation(
     db: AsyncSession,
     body: dict,
 ) -> dict:
     try:
-        trans_id = body.get("TransID", "")
-        msisdn = body.get("MSISDN", "")
-        amount = float(body.get("TransAmount", 0))
-        bill_ref = body.get("BillRefNumber", "")
+        trans_id = str(body.get("TransID") or "").strip()
+        msisdn = str(body.get("MSISDN") or "").strip()
+        bill_ref = str(body.get("BillRefNumber") or "").strip()
+        try:
+            amount = round(float(body.get("TransAmount", 0) or 0), 2)
+        except (TypeError, ValueError):
+            amount = 0.0
 
-        result = await db.execute(
+        if not trans_id:
+            return {"success": False, "error": "Missing transaction ID"}
+        if amount <= 0:
+            return {"success": False, "error": "Invalid transaction amount"}
+
+        existing_result = await db.execute(
             select(MpesaTransaction).where(
-                MpesaTransaction.transaction_id == trans_id
+                or_(
+                    MpesaTransaction.transaction_id == trans_id,
+                    MpesaTransaction.receipt_number == trans_id,
+                )
             )
         )
-        existing = result.scalar_one_or_none()
-        if existing:
+        if existing_result.scalar_one_or_none():
             return {"success": True, "message": "Duplicate ignored"}
 
-        org_result = await db.execute(select(Organization).limit(1))
-        org = org_result.scalar_one_or_none()
+        org = await _resolve_organization_by_shortcode(
+            db, body.get("BusinessShortCode")
+        )
         if not org:
-            return {"success": False, "error": "No organization configured"}
+            return {"success": False, "error": "Unknown business shortcode"}
 
-        invoice_id = None
-        if bill_ref:
-            inv_result = await db.execute(
-                select(Invoice).where(Invoice.invoice_number == bill_ref)
-            )
-            invoice = inv_result.scalar_one_or_none()
-            if invoice:
-                invoice_id = invoice.id
-
-        customer_id = None
-        if invoice_id:
-            inv_result = await db.execute(select(Invoice).where(Invoice.id == invoice_id))
-            inv = inv_result.scalar_one_or_none()
-            if inv:
-                customer_id = inv.customer_id
-        else:
-            cust_result = await db.execute(
-                select(Customer).where(Customer.phone == msisdn)
-            )
-            cust = cust_result.scalar_one_or_none()
-            if cust:
-                customer_id = cust.id
+        customer, named_invoice = await _match_c2b_customer(
+            db, org.id, bill_ref, msisdn
+        )
 
         mpesa_tx = MpesaTransaction(
             organization_id=org.id,
             type="c2b",
             phone_number=msisdn,
             amount=amount,
-            account_reference=bill_ref,
+            account_reference=bill_ref or None,
             transaction_id=trans_id,
             receipt_number=trans_id,
             raw_callback=body,
             status="completed",
-            customer_id=customer_id,
-            invoice_id=invoice_id,
+            customer_id=customer.id if customer else None,
+            invoice_id=named_invoice.id if named_invoice else None,
         )
         db.add(mpesa_tx)
+        await db.flush()
 
-        if invoice_id:
-            inv_service = InvoiceService(db)
-            await inv_service.record_payment(
-                invoice_id=invoice_id,
+        allocation = {
+            "applied_amount": 0.0,
+            "credited_amount": 0.0,
+            "paid_invoice_ids": [],
+        }
+        if customer:
+            allocation = await InvoiceService(db).allocate_payment(
+                organization_id=org.id,
+                customer_id=customer.id,
                 amount=amount,
                 payment_method="mpesa",
-                organization_id=org.id,
                 transaction_code=trans_id,
                 notes="C2B confirmation",
+                preferred_invoice_id=named_invoice.id if named_invoice else None,
             )
+            if not mpesa_tx.invoice_id and allocation["paid_invoice_ids"]:
+                mpesa_tx.invoice_id = allocation["paid_invoice_ids"][0]
 
         await db.commit()
-        return {"success": True}
+        return {
+            "success": True,
+            "matched": customer is not None,
+            "applied_amount": allocation["applied_amount"],
+            "credited_amount": allocation["credited_amount"],
+        }
     except Exception as e:
         logger.exception("C2B confirmation error")
         return {"success": False, "error": str(e)}
 
 
-async def handle_c2b_validation(body: dict) -> dict:
-    return {
-        "ResultCode": 0,
-        "ResultDesc": "Accepted",
-    }
+async def handle_c2b_validation(
+    db: AsyncSession,
+    body: dict,
+) -> dict:
+    try:
+        try:
+            amount = float(body.get("TransAmount", 0) or 0)
+        except (TypeError, ValueError):
+            amount = 0.0
+
+        if amount <= 0:
+            return {"ResultCode": 1, "ResultDesc": "Rejected: invalid amount"}
+
+        org = await _resolve_organization_by_shortcode(
+            db, body.get("BusinessShortCode")
+        )
+        if not org:
+            return {
+                "ResultCode": 1,
+                "ResultDesc": "Rejected: unknown business shortcode",
+            }
+
+        customer, _ = await _match_c2b_customer(
+            db, org.id, body.get("BillRefNumber"), body.get("MSISDN")
+        )
+        if not customer:
+            return {
+                "ResultCode": 1,
+                "ResultDesc": "Rejected: unknown account reference",
+            }
+
+        return {"ResultCode": 0, "ResultDesc": "Accepted"}
+    except Exception as e:
+        logger.exception("C2B validation error")
+        return {"ResultCode": 1, "ResultDesc": f"Rejected: {str(e)[:200]}"}
 
 
 async def query_transaction_status(

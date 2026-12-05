@@ -16,6 +16,7 @@ import { PageTransition } from "@/components/shared/PageTransition"
 import { CardSkeleton } from "@/components/ui/Skeleton"
 import { EmptyState } from "@/components/ui/EmptyState"
 import { useToast } from "@/components/ui/Toaster"
+import { CustomerQuickActions } from "@/components/customers/CustomerQuickActions"
 
 const invoiceCols: Column<Invoice>[] = [
   { key: "invoice_number", header: "#" },
@@ -198,6 +199,8 @@ export function CustomerDetailPage() {
           </CardContent>
         </Card>
       </div>
+
+      <CustomerQuickActions customer={customer} />
 
       {customer.notes && (
         <Card className="mb-6">

@@ -1,6 +1,7 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
+from dateutil.relativedelta import relativedelta
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -160,6 +161,229 @@ async def get_subscription_current_usage(
         "total_gb": round(total_gb, 2),
         "data_cap_gb": data_cap_gb,
         "usage_percent": usage_percent,
+    }
+
+
+_BILLING_CYCLE_DELTAS = {
+    "monthly": relativedelta(months=1),
+    "quarterly": relativedelta(months=3),
+    "biannually": relativedelta(months=6),
+    "yearly": relativedelta(years=1),
+}
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _bytes_to_gb(value: int | float | None) -> float:
+    return round((value or 0) / (1024**3), 2)
+
+
+def _billing_period(
+    subscription: Subscription, plan: Plan | None
+) -> tuple[datetime, datetime]:
+    cycle = plan.billing_cycle if plan and plan.billing_cycle else "monthly"
+    delta = _BILLING_CYCLE_DELTAS.get(cycle, relativedelta(months=1))
+    period_end = datetime.combine(
+        subscription.next_billing_date, time.min, tzinfo=timezone.utc
+    )
+    period_start = period_end - delta
+    return period_start, period_end
+
+
+def _empty_portal_usage() -> dict:
+    return {
+        "usage": None,
+        "totals": {
+            "download_bytes": 0,
+            "upload_bytes": 0,
+            "total_bytes": 0,
+            "download_gb": 0.0,
+            "upload_gb": 0.0,
+            "total_gb": 0.0,
+        },
+        "cap": {
+            "data_cap_gb": None,
+            "used_gb": 0.0,
+            "percent_used": 0.0,
+            "has_cap": False,
+        },
+        "period": None,
+        "timeseries": [],
+        "hourly": [],
+    }
+
+
+def _sum_bytes(records: list[UsageRecord]) -> tuple[int, int, int]:
+    download = sum(int(r.download_bytes or 0) for r in records)
+    upload = sum(int(r.upload_bytes or 0) for r in records)
+    total = sum(
+        int(r.total_bytes if r.total_bytes is not None else (r.download_bytes or 0) + (r.upload_bytes or 0))
+        for r in records
+    )
+    return download, upload, total
+
+
+def _build_daily_series(
+    records: list[UsageRecord],
+    period_start: datetime,
+    period_end: datetime,
+    now: datetime,
+) -> list[dict]:
+    by_day: dict[date, list[int]] = {}
+    for record in records:
+        started = _as_utc(record.period_start)
+        if started is None or not (period_start <= started < period_end):
+            continue
+        bucket = by_day.setdefault(started.date(), [0, 0, 0])
+        bucket[0] += int(record.download_bytes or 0)
+        bucket[1] += int(record.upload_bytes or 0)
+        bucket[2] += int(_record_total(record))
+
+    start_day = period_start.date()
+    last_day = period_end.date() - timedelta(days=1)
+    today = now.date()
+    if last_day > today:
+        last_day = today
+    if last_day < start_day:
+        last_day = start_day
+
+    series: list[dict] = []
+    day = start_day
+    while day <= last_day:
+        download, upload, total = by_day.get(day, [0, 0, 0])
+        series.append(
+            {
+                "date": day.isoformat(),
+                "download_bytes": download,
+                "upload_bytes": upload,
+                "total_bytes": total,
+            }
+        )
+        day += timedelta(days=1)
+    return series
+
+
+def _record_total(record: UsageRecord) -> int:
+    if record.total_bytes is not None:
+        return int(record.total_bytes)
+    return int(record.download_bytes or 0) + int(record.upload_bytes or 0)
+
+
+def _build_hourly_series(
+    records: list[UsageRecord], now: datetime
+) -> list[dict]:
+    current_hour = now.replace(minute=0, second=0, microsecond=0)
+    first_hour = current_hour - timedelta(hours=23)
+    by_hour: dict[datetime, list[int]] = {}
+    for record in records:
+        started = _as_utc(record.period_start)
+        if started is None:
+            continue
+        bucket_hour = started.replace(minute=0, second=0, microsecond=0)
+        if not (first_hour <= bucket_hour <= current_hour):
+            continue
+        bucket = by_hour.setdefault(bucket_hour, [0, 0, 0])
+        bucket[0] += int(record.download_bytes or 0)
+        bucket[1] += int(record.upload_bytes or 0)
+        bucket[2] += int(_record_total(record))
+
+    series: list[dict] = []
+    hour = first_hour
+    while hour <= current_hour:
+        download, upload, total = by_hour.get(hour, [0, 0, 0])
+        series.append(
+            {
+                "timestamp": hour.isoformat(),
+                "download_bytes": download,
+                "upload_bytes": upload,
+                "total_bytes": total,
+            }
+        )
+        hour += timedelta(hours=1)
+    return series
+
+
+async def get_portal_usage_history(
+    db: AsyncSession,
+    customer: Customer,
+) -> dict:
+    """Usage totals, cap and zero-filled daily/hourly series for a portal customer."""
+    result = await db.execute(
+        select(Subscription)
+        .where(
+            Subscription.customer_id == customer.id,
+            Subscription.organization_id == customer.organization_id,
+            Subscription.status.in_(["active", "suspended"]),
+        )
+        .order_by(Subscription.created_at.desc())
+        .limit(1)
+    )
+    sub = result.scalar_one_or_none()
+    if not sub:
+        return _empty_portal_usage()
+
+    plan_result = await db.execute(select(Plan).where(Plan.id == sub.plan_id))
+    plan = plan_result.scalar_one_or_none()
+
+    now = datetime.now(timezone.utc)
+    period_start, period_end = _billing_period(sub, plan)
+
+    records_result = await db.execute(
+        select(UsageRecord).where(
+            UsageRecord.subscription_id == sub.id,
+            UsageRecord.organization_id == customer.organization_id,
+        )
+    )
+    records = list(records_result.scalars().all())
+
+    period_records = [
+        record
+        for record in records
+        if (started := _as_utc(record.period_start)) is not None
+        and period_start <= started < period_end
+    ]
+
+    download_bytes, upload_bytes, total_bytes = _sum_bytes(period_records)
+    used_gb = _bytes_to_gb(total_bytes)
+
+    data_cap_gb = float(plan.data_cap_gb) if plan and plan.data_cap_gb else None
+    has_cap = bool(data_cap_gb and data_cap_gb > 0)
+    percent_used = (
+        round(used_gb / data_cap_gb * 100, 1) if has_cap and data_cap_gb else 0.0
+    )
+
+    current_usage = await get_subscription_current_usage(
+        db, sub.id, organization_id=customer.organization_id
+    )
+
+    return {
+        "usage": current_usage,
+        "totals": {
+            "download_bytes": download_bytes,
+            "upload_bytes": upload_bytes,
+            "total_bytes": total_bytes,
+            "download_gb": _bytes_to_gb(download_bytes),
+            "upload_gb": _bytes_to_gb(upload_bytes),
+            "total_gb": used_gb,
+        },
+        "cap": {
+            "data_cap_gb": data_cap_gb,
+            "used_gb": used_gb,
+            "percent_used": percent_used,
+            "has_cap": has_cap,
+        },
+        "period": {
+            "start": period_start.isoformat(),
+            "end": period_end.isoformat(),
+        },
+        "timeseries": _build_daily_series(records, period_start, period_end, now),
+        "hourly": _build_hourly_series(records, now),
     }
 
 

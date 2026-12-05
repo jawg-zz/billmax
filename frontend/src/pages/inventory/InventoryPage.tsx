@@ -19,9 +19,10 @@ import { FormField } from "@/components/ui/FormField"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { EmptyState } from "@/components/ui/EmptyState"
 import { useToast } from "@/components/ui/Toaster"
+import { CpeDiagnosticsPanel } from "@/components/diagnostics/CpeDiagnosticsPanel"
 import {
   Plus, Pencil, Trash2, Package, Monitor,
-  ArrowLeftRight, RotateCcw,
+  ArrowLeftRight, RotateCcw, Activity,
 } from "lucide-react"
 
 const tabs = [
@@ -84,6 +85,7 @@ function CpeDevicesTab() {
   const [createOpen, setCreateOpen] = useState(false)
   const [editTarget, setEditTarget] = useState<CpeDevice | null>(null)
   const [assignTarget, setAssignTarget] = useState<CpeDevice | null>(null)
+  const [diagTarget, setDiagTarget] = useState<CpeDevice | null>(null)
   const [form, setForm] = useState<CpeDeviceCreate>(emptyCpeForm())
   const [assignForm, setAssignForm] = useState<CpeDeviceAssign>({ customer_id: "", subscription_id: "" })
 
@@ -191,6 +193,11 @@ function CpeDevicesTab() {
           {d.status === "assigned" && (
             <Button variant="ghost" size="icon" title="Return to stock" onClick={() => { if (confirm("Return this device to stock?")) returnMut.mutate(d.id) }}>
               <RotateCcw className="h-4 w-4" />
+            </Button>
+          )}
+          {d.status === "assigned" && (
+            <Button variant="ghost" size="icon" title="Live diagnostics" onClick={() => setDiagTarget(d)}>
+              <Activity className="h-4 w-4" />
             </Button>
           )}
           <Button variant="ghost" size="icon" title="Edit" onClick={() => openEdit(d)}>
@@ -304,6 +311,13 @@ function CpeDevicesTab() {
               <Button onClick={() => assignMut.mutate()} disabled={assignMut.isPending || !assignForm.customer_id || !assignForm.subscription_id}>Assign</Button>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!diagTarget} onOpenChange={(o) => { if (!o) setDiagTarget(null) }}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader><DialogTitle>Diagnostics — {diagTarget?.serial_number}</DialogTitle></DialogHeader>
+          {diagTarget && <CpeDiagnosticsPanel deviceId={diagTarget.id} />}
         </DialogContent>
       </Dialog>
     </>

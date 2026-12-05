@@ -13,6 +13,7 @@ import { ArrowLeft, Wifi, User, Radio, Receipt } from "lucide-react"
 import { PageTransition } from "@/components/shared/PageTransition"
 import { CardSkeleton } from "@/components/ui/Skeleton"
 import { EmptyState } from "@/components/ui/EmptyState"
+import { CpeDiagnosticsPanel } from "@/components/diagnostics/CpeDiagnosticsPanel"
 import api from "@/services/api"
 
 const invoiceCols: Column<Invoice>[] = [
@@ -169,6 +170,10 @@ export function SubscriptionDetailPage() {
             <CardContent className="text-sm text-muted-foreground">{sub.notes}</CardContent>
           </Card>
         )}
+      </div>
+
+      <div className="mb-6">
+        <CpeDiagnosticsPanel subscriptionId={id} />
       </div>
 
       <div className="space-y-6">

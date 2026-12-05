@@ -21,6 +21,7 @@ import { UsersPage } from "@/pages/users/UsersPage"
 import { ReportsPage } from "@/pages/reports/ReportsPage"
 import { UsagePage } from "@/pages/UsagePage"
 import { InventoryPage } from "@/pages/inventory/InventoryPage"
+import { HotspotVouchersPage } from "@/pages/hotspot/HotspotVouchersPage"
 import { SettingsPage } from "@/pages/settings/SettingsPage"
 import { PortalLoginPage } from "@/pages/portal/PortalLoginPage"
 import { PortalRegisterPage } from "@/pages/portal/PortalRegisterPage"
@@ -72,6 +73,7 @@ function AppRoutes() {
         <Route path="/invoices" element={<InvoiceListPage />} />
         <Route path="/invoices/:id" element={<InvoiceDetailPage />} />
         <Route path="/mpesa" element={<MpesaPage />} />
+        <Route path="/hotspot/vouchers" element={<HotspotVouchersPage />} />
         <Route path="/customers/:id" element={<CustomerDetailPage />} />
         <Route path="/tickets" element={<TicketListPage />} />
         <Route path="/tickets/:id" element={<TicketDetailPage />} />

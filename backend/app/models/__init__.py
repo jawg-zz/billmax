@@ -17,6 +17,7 @@ from app.models.cpe_device import CpeDevice
 from app.models.inventory_item import InventoryItem
 from app.models.router import Router
 from app.models.ipam import IpPool, IpAssignment
+from app.models.hotspot import HotspotVoucher
 
 from app.models.settings import OrgSettings
 
@@ -44,5 +45,6 @@ __all__ = [
     "Router",
     "IpPool",
     "IpAssignment",
+    "HotspotVoucher",
     "OrgSettings",
 ]

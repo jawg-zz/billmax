@@ -18,6 +18,7 @@ from app.api.v1.usage import router as usage_router
 from app.api.v1.inventory import router as inventory_router
 from app.api.v1.routers import router as routers_router
 from app.api.v1.ipam import router as ipam_router
+from app.api.v1.hotspot import router as hotspot_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -39,3 +40,4 @@ api_router.include_router(tickets_router)
 api_router.include_router(usage_router)
 api_router.include_router(routers_router)
 api_router.include_router(ipam_router)
+api_router.include_router(hotspot_router)

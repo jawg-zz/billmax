@@ -21,6 +21,7 @@ class MpesaTransaction(Base):
     phone_number: Mapped[str] = mapped_column(String(20), nullable=False)
     amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     account_reference: Mapped[str | None] = mapped_column(String(100))
+    payment_reference: Mapped[str | None] = mapped_column(String(100), index=True)
     transaction_id: Mapped[str | None] = mapped_column(String(100))
     conversation_id: Mapped[str | None] = mapped_column(String(100))
     originator_conversation_id: Mapped[str | None] = mapped_column(String(100))

@@ -49,7 +49,7 @@ async def process_overdue(
             select(Customer).where(Customer.id == invoice.customer_id)
         )
         customer = cust_result.scalar_one_or_none()
-        if not customer or not customer.email:
+        if not customer:
             continue
 
         should_suspend = days_overdue >= OVERDUE_DAYS_SUSPEND
@@ -83,33 +83,35 @@ async def process_overdue(
                 f"- {org.name}"
             )
 
-        html_body = render_email_template(
-            template_name,
-            customer_name=f"{customer.first_name} {customer.last_name}",
-            invoice_number=invoice.invoice_number,
-            total=float(invoice.total),
-            due_date=invoice.due_date.isoformat(),
-            days_overdue=days_overdue,
-            org_name=org.name,
-        )
+        # Email is optional — customers without an address still receive WhatsApp.
+        if customer.email:
+            html_body = render_email_template(
+                template_name,
+                customer_name=f"{customer.first_name} {customer.last_name}",
+                invoice_number=invoice.invoice_number,
+                total=float(invoice.total),
+                due_date=invoice.due_date.isoformat(),
+                days_overdue=days_overdue,
+                org_name=org.name,
+            )
 
-        sent = await send_email(
-            to=customer.email,
-            subject=f"{subject_prefix}: Invoice {invoice.invoice_number} from {org.name}",
-            html_body=html_body,
-        )
+            sent = await send_email(
+                to=customer.email,
+                subject=f"{subject_prefix}: Invoice {invoice.invoice_number} from {org.name}",
+                html_body=html_body,
+            )
 
-        notification = Notification(
-            organization_id=invoice.organization_id,
-            customer_id=customer.id,
-            recipient=customer.email,
-            subject=f"{subject_prefix} - Invoice {invoice.invoice_number}",
-            body=html_body,
-            channel="email",
-            status="sent" if sent else "failed",
-            sent_at=datetime.now(timezone.utc) if sent else None,
-        )
-        db.add(notification)
+            notification = Notification(
+                organization_id=invoice.organization_id,
+                customer_id=customer.id,
+                recipient=customer.email,
+                subject=f"{subject_prefix} - Invoice {invoice.invoice_number}",
+                body=html_body,
+                channel="email",
+                status="sent" if sent else "failed",
+                sent_at=datetime.now(timezone.utc) if sent else None,
+            )
+            db.add(notification)
 
         # Deduplicate WhatsApp notifications — one per invoice per day.
         start_of_day = datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc)

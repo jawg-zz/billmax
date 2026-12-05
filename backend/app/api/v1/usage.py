@@ -61,7 +61,12 @@ async def api_subscription_usage(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(AnyStaff),
 ):
-    return await get_subscription_current_usage(db, subscription_id, days=days)
+    usage = await get_subscription_current_usage(
+        db, subscription_id, days=days, organization_id=user.organization_id
+    )
+    if usage is None:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    return usage
 
 
 @router.post("/enforce-fup")

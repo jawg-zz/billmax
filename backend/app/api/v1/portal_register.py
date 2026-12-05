@@ -35,17 +35,21 @@ async def portal_register_plans(
     org_id: uuid.UUID | None = Query(None),
     db: AsyncSession = Depends(get_db),
 ):
-    query = select(Organization).where(Organization.is_active == True)
+    # A portal can serve more than one active organization. When no org is
+    # supplied we list every active org's plans instead of assuming there is
+    # exactly one; the chosen plan then identifies the org at registration.
+    org_query = select(Organization.id).where(Organization.is_active == True)
     if org_id:
-        query = query.where(Organization.id == org_id)
-    result = await db.execute(query)
-    org = result.scalar_one_or_none()
-    if not org:
+        org_query = org_query.where(Organization.id == org_id)
+    org_ids = (await db.execute(org_query)).scalars().all()
+    if not org_ids:
+        if org_id:
+            raise HTTPException(status_code=404, detail="Organization not found")
         raise HTTPException(status_code=500, detail="No active organization found")
 
     result = await db.execute(
         select(Plan).where(
-            Plan.organization_id == org.id,
+            Plan.organization_id.in_(org_ids),
             Plan.is_active == True,
         )
     )
@@ -72,37 +76,39 @@ async def portal_register(
     data: PortalRegisterRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    # Check for duplicate phone
-    existing = await db.execute(select(Customer).where(Customer.phone == data.phone))
-    if existing.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Phone number already registered")
-
-    # Find org — prefer org_id from request, fall back to first active
+    # A plan belongs to exactly one organization, so resolve the plan first and
+    # derive the org from it. This avoids picking an arbitrary active org when
+    # several exist. When org_id is supplied, keep the plan scoped to it.
+    plan_query = select(Plan).where(
+        Plan.id == data.plan_id,
+        Plan.is_active == True,
+    )
     if data.org_id:
-        org_result = await db.execute(
-            select(Organization).where(
-                Organization.id == data.org_id,
-                Organization.is_active == True,
-            )
+        plan_query = plan_query.where(Plan.organization_id == data.org_id)
+    plan = (await db.execute(plan_query)).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plan not found")
+
+    org_result = await db.execute(
+        select(Organization).where(
+            Organization.id == plan.organization_id,
+            Organization.is_active == True,
         )
-    else:
-        org_result = await db.execute(
-            select(Organization).where(Organization.is_active == True)
-        )
+    )
     org = org_result.scalar_one_or_none()
     if not org:
         raise HTTPException(status_code=500, detail="No active organization found")
 
-    plan_result = await db.execute(
-        select(Plan).where(
-            Plan.id == data.plan_id,
-            Plan.organization_id == org.id,
-            Plan.is_active == True,
+    # Phone numbers are scoped per organization; the same number may legitimately
+    # exist in another ISP.
+    existing = await db.execute(
+        select(Customer).where(
+            Customer.phone == data.phone,
+            Customer.organization_id == org.id,
         )
     )
-    plan = plan_result.scalar_one_or_none()
-    if not plan:
-        raise HTTPException(status_code=404, detail="Plan not found")
+    if existing.scalars().first():
+        raise HTTPException(status_code=409, detail="Phone number already registered")
 
     customer = Customer(
         organization_id=org.id,
@@ -183,8 +189,8 @@ async def portal_resend_activation(
     result = await db.execute(
         select(Customer).where(Customer.phone == phone, Customer.status == "pending")
     )
-    customer = result.scalar_one_or_none()
-    if not customer:
+    customers = result.scalars().all()
+    if not customers:
         raise HTTPException(status_code=404, detail="No pending registration found for this phone")
     return {"message": "Your registration is still pending review. Please contact support."}
 
@@ -198,9 +204,16 @@ async def portal_registration_status(
     result = await db.execute(
         select(Customer).where(Customer.phone == phone)
     )
-    customer = result.scalar_one_or_none()
-    if not customer:
+    customers = result.scalars().all()
+    if not customers:
         raise HTTPException(status_code=404, detail="No registration found for this phone number")
+    if len(customers) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail="This phone number is registered with more than one organization. "
+                   "Please contact your provider for help.",
+        )
+    customer = customers[0]
     return {
         "status": customer.status,
         "name": f"{customer.first_name} {customer.last_name}",

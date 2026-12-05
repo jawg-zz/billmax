@@ -28,6 +28,22 @@ export interface InvoiceItem {
   tax_amount: number
 }
 
+export interface InvoiceItemCreate {
+  description: string
+  quantity: number
+  unit_price: number
+  is_taxable?: boolean
+}
+
+export interface InvoiceCreate {
+  customer_id: string
+  subscription_id?: string | null
+  issue_date: string
+  due_date: string
+  items: InvoiceItemCreate[]
+  notes?: string | null
+}
+
 export async function listInvoices(params?: {
   skip?: number
   limit?: number
@@ -40,6 +56,11 @@ export async function listInvoices(params?: {
 
 export async function getInvoice(id: string) {
   const res = await api.get(`/invoices/${id}`)
+  return res.data as Invoice
+}
+
+export async function createInvoice(data: InvoiceCreate) {
+  const res = await api.post("/invoices", data)
   return res.data as Invoice
 }
 

@@ -78,6 +78,24 @@ async def create_cpe_device(
     return device
 
 
+@router.get("/stock", response_model=list[InventoryItemRead])
+async def list_inventory_stock(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(AnyStaff),
+):
+    query = (
+        select(InventoryItem)
+        .where(InventoryItem.organization_id == user.organization_id)
+        .order_by(InventoryItem.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    )
+    result = await db.execute(query)
+    return list(result.scalars().all())
+
+
 @router.get("/{device_id}", response_model=CpeDeviceRead)
 async def get_cpe_device(
     device_id: uuid.UUID,
@@ -195,24 +213,6 @@ async def return_cpe_device(
     await db.commit()
     await db.refresh(device)
     return device
-
-
-@router.get("/stock", response_model=list[InventoryItemRead])
-async def list_inventory_stock(
-    skip: int = Query(0, ge=0),
-    limit: int = Query(100, ge=1, le=500),
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(AnyStaff),
-):
-    query = (
-        select(InventoryItem)
-        .where(InventoryItem.organization_id == user.organization_id)
-        .order_by(InventoryItem.created_at.desc())
-        .offset(skip)
-        .limit(limit)
-    )
-    result = await db.execute(query)
-    return list(result.scalars().all())
 
 
 @router.post("/stock", response_model=InventoryItemRead, status_code=201)

@@ -73,7 +73,7 @@ async def process_overdue(
                 f"KES {float(invoice.total):,.2f} is {days_overdue} days overdue. "
                 f"Please pay immediately to avoid late fees. - {org.name}"
             )
-        elif days_overdue >= 21 and days_overdue < 30:
+        elif days_overdue >= 21:
             template_name = "dunning_21d.html"
             subject_prefix = "Final Notice"
             whatsapp_text = (
@@ -111,13 +111,14 @@ async def process_overdue(
         )
         db.add(notification)
 
-        # Deduplicate WhatsApp notifications — check if one was already sent today
+        # Deduplicate WhatsApp notifications — one per invoice per day.
+        start_of_day = datetime.combine(today, datetime.min.time(), tzinfo=timezone.utc)
         existing_notif = await db.execute(
             select(Notification).where(
                 Notification.customer_id == customer.id,
-                Notification.invoice_id == invoice.id,
                 Notification.channel == "whatsapp",
-                Notification.sent_at >= today,
+                Notification.created_at >= start_of_day,
+                Notification.body.contains(invoice.invoice_number),
             )
         )
         if customer.phone and not existing_notif.scalar_one_or_none():

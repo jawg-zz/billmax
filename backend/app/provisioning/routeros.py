@@ -84,6 +84,62 @@ class MikroTikBackend(ProvisioningBackend):
             if api:
                 await asyncio.to_thread(api.close)
 
+    async def collect_state(self) -> dict:
+        """Read PPP, DHCP and hotspot tables needed for CPE diagnostics.
+
+        Each endpoint is queried independently so a missing service (for
+        example hotspot not configured) does not fail the whole call.
+        """
+        api = None
+        state: dict = {
+            "success": True,
+            "ppp_active": [],
+            "dhcp_leases": [],
+            "hotspot_active": [],
+            "error": None,
+        }
+        endpoints = {
+            "ppp_active": "/ppp/active/print",
+            "dhcp_leases": "/ip/dhcp-server/lease/print",
+            "hotspot_active": "/ip/hotspot/active/print",
+        }
+        try:
+            api = await asyncio.to_thread(self._get_connection)
+            for key, path in endpoints.items():
+                try:
+                    state[key] = await asyncio.to_thread(
+                        lambda p=path: list(api(p))
+                    )
+                except Exception:
+                    state[key] = []
+            return state
+        except Exception as e:
+            state["success"] = False
+            state["error"] = str(e)
+            return state
+        finally:
+            if api:
+                await asyncio.to_thread(api.close)
+
+    async def ping(self, address: str, count: int = 4) -> dict:
+        """Ping an address from the router and return the raw summary row."""
+        api = None
+        try:
+            api = await asyncio.to_thread(self._get_connection)
+            rows = await asyncio.to_thread(
+                lambda: list(api("/ping", address=address, count=str(count)))
+            )
+            summary = {}
+            for row in rows:
+                if any(k in row for k in ("avg-rtt", "packet-loss", "received")):
+                    summary = row
+            return {"success": True, "summary": summary}
+        except Exception as e:
+            return {"success": False, "error": str(e), "summary": {}}
+        finally:
+            if api:
+                await asyncio.to_thread(api.close)
+
     async def provision(
         self, username: str, password: str, download_speed: int, upload_speed: int
     ) -> dict:
@@ -141,6 +197,43 @@ class MockMikroTikBackend(ProvisioningBackend):
     async def test_connection(self) -> dict:
         target = self.host or "127.0.0.1"
         return {"success": True, "message": f"Successfully connected to router at {target} (mock)"}
+
+    async def collect_state(self) -> dict:
+        return {
+            "success": True,
+            "ppp_active": [
+                {
+                    "name": "mock-user",
+                    "address": "10.10.0.10",
+                    "uptime": "1h2m3s",
+                    "caller-id": "AA:BB:CC:DD:EE:FF",
+                }
+            ],
+            "dhcp_leases": [
+                {
+                    "address": "10.10.0.10",
+                    "mac-address": "AA:BB:CC:DD:EE:FF",
+                    "status": "bound",
+                    "last-seen": "10s",
+                    "host-name": "mock-cpe",
+                }
+            ],
+            "hotspot_active": [],
+            "error": None,
+        }
+
+    async def ping(self, address: str, count: int = 4) -> dict:
+        return {
+            "success": True,
+            "summary": {
+                "sent": str(count),
+                "received": str(count),
+                "packet-loss": "0%",
+                "min-rtt": "5ms",
+                "avg-rtt": "8ms",
+                "max-rtt": "12ms",
+            },
+        }
 
     async def provision(
         self, username: str, password: str, download_speed: int, upload_speed: int

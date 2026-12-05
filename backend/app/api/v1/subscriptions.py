@@ -10,11 +10,13 @@ from app.models.customer import Customer
 from app.models.plan import Plan
 from app.models.subscription import Subscription
 from app.models.user import User
+from app.schemas.cpe_diagnostics import CpeDiagnosticsRead
 from app.schemas.subscription import (
     SubscriptionCreate,
     SubscriptionRead,
     SubscriptionUpdate,
 )
+from app.services import cpe_diagnostics_service
 from app.services.subscription_service import SubscriptionService
 from app.services.audit_service import log_audit
 
@@ -83,6 +85,26 @@ async def get_subscription(
 ):
     service = SubscriptionService(db)
     return await service.get(subscription_id, user.organization_id)
+
+
+@router.get("/{subscription_id}/diagnostics", response_model=CpeDiagnosticsRead)
+async def get_subscription_diagnostics(
+    subscription_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(AnyStaff),
+):
+    result = await db.execute(
+        select(Subscription).where(
+            Subscription.id == subscription_id,
+            Subscription.organization_id == user.organization_id,
+        )
+    )
+    subscription = result.scalar_one_or_none()
+    if not subscription:
+        raise HTTPException(status_code=404, detail="Subscription not found")
+    return await cpe_diagnostics_service.run_diagnostics(
+        db, user.organization_id, subscription=subscription
+    )
 
 
 @router.put("/{subscription_id}", response_model=SubscriptionRead)

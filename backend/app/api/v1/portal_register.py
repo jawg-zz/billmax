@@ -94,7 +94,11 @@ async def portal_register(
         raise HTTPException(status_code=500, detail="No active organization found")
 
     plan_result = await db.execute(
-        select(Plan).where(Plan.id == data.plan_id, Plan.is_active == True)
+        select(Plan).where(
+            Plan.id == data.plan_id,
+            Plan.organization_id == org.id,
+            Plan.is_active == True,
+        )
     )
     plan = plan_result.scalar_one_or_none()
     if not plan:

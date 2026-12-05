@@ -178,7 +178,10 @@ async def _generate_invoice(
     if plan.setup_fee > 0:
         from sqlalchemy import func
         prior = await db.execute(
-            select(func.count()).where(Invoice.subscription_id == subscription.id)
+            select(func.count()).where(
+                Invoice.subscription_id == subscription.id,
+                Invoice.id != invoice.id,
+            )
         )
         if prior.scalar() == 0:
             setup_price = float(plan.setup_fee)

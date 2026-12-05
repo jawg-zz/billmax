@@ -66,6 +66,25 @@ def _extract_receipt(daraja_resp: dict) -> str | None:
     return None
 
 
+async def _apply_completed_payment(
+    db: AsyncSession,
+    mpesa_tx: MpesaTransaction,
+    notes: str,
+) -> None:
+    """Apply a completed STK payment to the linked invoice, if any."""
+    if not mpesa_tx.invoice_id:
+        return
+    inv_service = InvoiceService(db)
+    await inv_service.record_payment(
+        invoice_id=mpesa_tx.invoice_id,
+        amount=float(mpesa_tx.amount),
+        payment_method="mpesa",
+        organization_id=mpesa_tx.organization_id,
+        transaction_code=mpesa_tx.receipt_number or mpesa_tx.transaction_id or "",
+        notes=notes,
+    )
+
+
 async def initiate_stk_push(
     db: AsyncSession,
     organization_id: uuid.UUID,
@@ -222,16 +241,9 @@ async def handle_stk_callback(
                 mpesa_tx.receipt_number = receipt
                 mpesa_tx.transaction_id = receipt
 
-            if mpesa_tx.invoice_id:
-                inv_service = InvoiceService(db)
-                await inv_service.record_payment(
-                    invoice_id=mpesa_tx.invoice_id,
-                    amount=float(mpesa_tx.amount),
-                    payment_method="mpesa",
-                    organization_id=mpesa_tx.organization_id,
-                    transaction_code=mpesa_tx.receipt_number or mpesa_tx.transaction_id or "",
-                    notes="Auto-matched from STK callback",
-                )
+            await _apply_completed_payment(
+                db, mpesa_tx, notes="Auto-matched from STK callback"
+            )
         elif new_status == "cancelled":
             mpesa_tx.status = "cancelled"
         elif new_status == "failed":
@@ -398,6 +410,9 @@ async def query_transaction_status(
             if receipt:
                 mpesa_tx.receipt_number = receipt
                 mpesa_tx.transaction_id = receipt
+            await _apply_completed_payment(
+                db, mpesa_tx, notes="Auto-matched from M-Pesa status query"
+            )
 
     await db.commit()
     await db.refresh(mpesa_tx)
@@ -490,7 +505,10 @@ async def reconcile_pending(
     results = []
     for tx in pending:
         # Auto-fail transactions that have been pending too long
-        if tx.created_at and tx.created_at < cutoff:
+        created_at = tx.created_at
+        if created_at is not None and created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        if created_at and created_at < cutoff:
             tx.status = "failed"
             tx.result_description = "Timed out after 24 hours without confirmation"
             results.append({"id": str(tx.id), "status": "failed"})
@@ -513,6 +531,9 @@ async def reconcile_pending(
                     if receipt:
                         tx.receipt_number = receipt
                         tx.transaction_id = receipt
+                    await _apply_completed_payment(
+                        db, tx, notes="Auto-matched from M-Pesa reconciliation"
+                    )
                 results.append({"id": str(tx.id), "status": new_status})
             else:
                 results.append({"id": str(tx.id), "status": "pending"})

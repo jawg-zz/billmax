@@ -2,9 +2,9 @@ import { useAuth } from "@/contexts/AuthContext"
 import { Button } from "@/components/ui/button"
 import { ThemeToggle } from "@/components/ui/ThemeProvider"
 import { MobileMenuButton } from "@/components/layout/Sidebar"
-import { LogOut } from "lucide-react"
+import { LogOut, Search } from "lucide-react"
 
-export function Header() {
+export function Header({ onSearchClick }: { onSearchClick?: () => void }) {
   const { user, logout } = useAuth()
 
   return (
@@ -14,6 +14,18 @@ export function Header() {
         <div className="hidden md:flex items-center gap-1.5 text-sm text-muted-foreground">
           <span className="text-foreground font-medium">Dashboard</span>
         </div>
+        <button
+          type="button"
+          onClick={onSearchClick}
+          className="flex items-center gap-2 rounded-lg border border-border bg-background/60 px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+          aria-label="Open global search"
+        >
+          <Search className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Search...</span>
+          <kbd className="hidden items-center gap-0.5 rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-medium sm:flex">
+            <span className="text-[11px]">⌘</span>K
+          </kbd>
+        </button>
       </div>
       <div className="flex items-center gap-2">
         {user && (

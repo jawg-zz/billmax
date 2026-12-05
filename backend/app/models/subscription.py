@@ -23,6 +23,10 @@ class Subscription(Base):
     plan_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("plans.id"), nullable=False
     )
+    router_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("routers.id"), nullable=True, index=True
+    )
+    assigned_ip: Mapped[str | None] = mapped_column(String(50))
     status: Mapped[str] = mapped_column(
         String(20), default="active", nullable=False, index=True
     )
@@ -47,3 +51,5 @@ class Subscription(Base):
     plan = relationship("Plan", back_populates="subscriptions")
     invoices = relationship("Invoice", back_populates="subscription")
     cpe_devices = relationship("CpeDevice", back_populates="subscription")
+    router = relationship("Router", back_populates="subscriptions")
+    ip_assignments = relationship("IpAssignment", back_populates="subscription")

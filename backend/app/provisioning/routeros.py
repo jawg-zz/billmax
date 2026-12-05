@@ -9,12 +9,24 @@ from app.provisioning.base import ProvisioningBackend
 class MikroTikBackend(ProvisioningBackend):
     name = "routeros"
 
+    def __init__(
+        self,
+        host: str | None = None,
+        port: int | None = None,
+        username: str | None = None,
+        password: str | None = None,
+    ):
+        self.host = host
+        self.port = port
+        self.username = username
+        self.password = password
+
     def _get_connection(self):
         return connect(
-            host=settings.ROUTEROS_HOST or "127.0.0.1",
-            port=settings.ROUTEROS_PORT or 8728,
-            username=settings.ROUTEROS_USERNAME or "admin",
-            password=settings.ROUTEROS_PASSWORD or "",
+            host=self.host or settings.ROUTEROS_HOST or "127.0.0.1",
+            port=self.port or settings.ROUTEROS_PORT or 8728,
+            username=self.username or settings.ROUTEROS_USERNAME or "admin",
+            password=self.password or settings.ROUTEROS_PASSWORD or "",
             timeout=10,
         )
 
@@ -59,9 +71,76 @@ class MikroTikBackend(ProvisioningBackend):
             if api:
                 await asyncio.to_thread(api.close)
 
+    async def test_connection(self) -> dict:
+        api = None
+        try:
+            api = await asyncio.to_thread(self._get_connection)
+            identity = await asyncio.to_thread(lambda: list(api("/system/identity/print")))
+            name = identity[0].get("name", "MikroTik") if identity else "MikroTik"
+            return {"success": True, "message": f"Successfully connected to MikroTik router ({name})"}
+        except Exception as e:
+            return {"success": False, "message": f"Connection failed: {e}"}
+        finally:
+            if api:
+                await asyncio.to_thread(api.close)
+
+    async def provision(
+        self, username: str, password: str, download_speed: int, upload_speed: int
+    ) -> dict:
+        secret_res = await self._call(
+            "add_ppp_secret",
+            name=username,
+            password=password,
+            service="pppoe",
+        )
+        if not secret_res.get("success"):
+            return secret_res
+        queue_res = await self._call(
+            "add_queue",
+            name=f"queue-{username}",
+            target=username,
+            max_limit=f"{upload_speed}M/{download_speed}M",
+        )
+        return {"success": True, "secret": secret_res, "queue": queue_res}
+
+    async def suspend(self, username: str) -> dict:
+        return await self._call("disable_ppp_secret", numbers=username)
+
+    async def restore(self, username: str) -> dict:
+        return await self._call("enable_ppp_secret", numbers=username)
+
+    async def change_speed(
+        self, username: str, download_speed: int, upload_speed: int
+    ) -> dict:
+        return await self._call(
+            "set_queue",
+            numbers=f"queue-{username}",
+            max_limit=f"{upload_speed}M/{download_speed}M",
+        )
+
+    async def deprovision(self, username: str) -> dict:
+        await self._call("remove_queue", numbers=f"queue-{username}")
+        return await self._call("remove_ppp_secret", numbers=username)
+
 
 class MockMikroTikBackend(ProvisioningBackend):
     name = "mock_routeros"
+
+    def __init__(
+        self,
+        host: str | None = None,
+        port: int | None = None,
+        username: str | None = None,
+        password: str | None = None,
+    ):
+        self.host = host
+        self.port = port
+        self.username = username
+        self.password = password
+
+    async def test_connection(self) -> dict:
+        target = self.host or "127.0.0.1"
+        return {"success": True, "message": f"Successfully connected to router at {target} (mock)"}
 
     async def provision(
         self, username: str, password: str, download_speed: int, upload_speed: int
@@ -71,13 +150,24 @@ class MockMikroTikBackend(ProvisioningBackend):
             "username": username,
             "action": "provision",
             "speed": f"{download_speed}/{upload_speed}",
+            "router_host": self.host or "default",
         }
 
     async def suspend(self, username: str) -> dict:
-        return {"success": True, "username": username, "action": "suspend"}
+        return {
+            "success": True,
+            "username": username,
+            "action": "suspend",
+            "router_host": self.host or "default",
+        }
 
     async def restore(self, username: str) -> dict:
-        return {"success": True, "username": username, "action": "restore"}
+        return {
+            "success": True,
+            "username": username,
+            "action": "restore",
+            "router_host": self.host or "default",
+        }
 
     async def change_speed(
         self, username: str, download_speed: int, upload_speed: int
@@ -87,7 +177,13 @@ class MockMikroTikBackend(ProvisioningBackend):
             "username": username,
             "action": "change_speed",
             "speed": f"{download_speed}/{upload_speed}",
+            "router_host": self.host or "default",
         }
 
     async def deprovision(self, username: str) -> dict:
-        return {"success": True, "username": username, "action": "deprovision"}
+        return {
+            "success": True,
+            "username": username,
+            "action": "deprovision",
+            "router_host": self.host or "default",
+        }

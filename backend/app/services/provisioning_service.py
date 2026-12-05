@@ -8,8 +8,53 @@ from app.models.customer import Customer
 from app.models.plan import Plan
 from app.models.provisioning_log import ProvisioningLog
 from app.models.subscription import Subscription
+from app.models.router import Router
 from app.provisioning import get_provisioning_backend
+from app.provisioning.base import ProvisioningBackend
+from app.provisioning.freeradius import FreeRADIUSBackend, MockFreeRADIUSBackend
+from app.provisioning.routeros import MikroTikBackend, MockMikroTikBackend
 from app.provisioning.registry import get_all_backends
+from app.utils.security import decrypt_secret
+
+
+async def _get_backends_for_sub(
+    db: AsyncSession, sub: Subscription
+) -> list[ProvisioningBackend]:
+    if sub.router_id:
+        r_result = await db.execute(
+            select(Router).where(
+                Router.id == sub.router_id,
+                Router.organization_id == sub.organization_id,
+            )
+        )
+        router = r_result.scalar_one_or_none()
+        if router and router.is_active:
+            password = decrypt_secret(router.password_encrypted)
+            if router.type == "mikrotik_routeros":
+                if settings.PROVISIONING_BACKEND == "routeros" and not settings.DEBUG:
+                    return [
+                        MikroTikBackend(
+                            host=router.ip_address,
+                            port=router.api_port,
+                            username=router.username,
+                            password=password,
+                        )
+                    ]
+                else:
+                    return [
+                        MockMikroTikBackend(
+                            host=router.ip_address,
+                            port=router.api_port,
+                            username=router.username,
+                            password=password,
+                        )
+                    ]
+            elif router.type == "freeradius":
+                if settings.DEBUG:
+                    return [MockFreeRADIUSBackend()]
+                else:
+                    return [FreeRADIUSBackend()]
+    return get_all_backends()
 
 
 async def provision_subscription(
@@ -47,7 +92,8 @@ async def provision_subscription(
     await db.commit()
 
     results = []
-    for backend in get_all_backends():
+    backends = await _get_backends_for_sub(db, sub)
+    for backend in backends:
         result = await backend.provision(
             username=username,
             password=password,
@@ -103,7 +149,8 @@ async def suspend_subscription(
     await db.commit()
 
     results = []
-    for backend in get_all_backends():
+    backends = await _get_backends_for_sub(db, sub)
+    for backend in backends:
         result = await backend.suspend(username=username)
         log = ProvisioningLog(
             organization_id=organization_id,
@@ -149,7 +196,8 @@ async def restore_subscription(
     await db.commit()
 
     results = []
-    for backend in get_all_backends():
+    backends = await _get_backends_for_sub(db, sub)
+    for backend in backends:
         result = await backend.restore(username=username)
         log = ProvisioningLog(
             organization_id=organization_id,
@@ -206,7 +254,8 @@ async def change_subscription_speed(
     await db.commit()
 
     results = []
-    for backend in get_all_backends():
+    backends = await _get_backends_for_sub(db, sub)
+    for backend in backends:
         result = await backend.change_speed(
             username=username,
             download_speed=new_plan.download_speed_mbps,
@@ -262,7 +311,8 @@ async def deprovision_subscription(
     await db.commit()
 
     results = []
-    for backend in get_all_backends():
+    backends = await _get_backends_for_sub(db, sub)
+    for backend in backends:
         result = await backend.deprovision(username=username)
         log = ProvisioningLog(
             organization_id=organization_id,

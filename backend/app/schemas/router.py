@@ -67,3 +67,30 @@ class RouterProbeResponse(BaseModel):
     message: str
     details: dict | None = None
     diagnostics: dict | None = None
+
+
+class RouterBootstrapPreview(BaseModel):
+    router_id: uuid.UUID
+    actions: list[dict]
+    warnings: list[str] = []
+
+
+class RouterBootstrapApplyRequest(BaseModel):
+    portal_host: str | None = None
+    server_ip: str | None = None
+    radius_secret: str | None = None
+    actions: list[str] | None = None
+
+
+class RouterBootstrapResult(BaseModel):
+    success: bool
+    applied: list[str] = []
+    skipped: list[str] = []
+    errors: list[dict] = []
+    entries: list[dict] = []
+
+
+class RouterBootstrapRollbackResult(BaseModel):
+    success: bool
+    removed: list[str] = []
+    errors: list[dict] = []

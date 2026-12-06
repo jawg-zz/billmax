@@ -6,7 +6,8 @@ import { PageHeader } from "@/components/shared/PageHeader"
 import { PageTransition } from "@/components/shared/PageTransition"
 import { DataTable, type Column } from "@/components/shared/DataTable"
 import { StatusBadge } from "@/components/shared/StatusBadge"
-import { EmptyState } from "@/components/ui/EmptyState"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { QueryError } from "@/components/shared/QueryError"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useToast } from "@/components/ui/Toaster"
@@ -52,7 +53,7 @@ export function CustomerListPage() {
     onError: (err: any) => toast("error", err?.response?.data?.detail || "Failed to reject customer"),
   })
 
-  const { data, isLoading } = useQuery({ queryKey: ["customers"], queryFn: () => listCustomers() })
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ["customers"], queryFn: () => listCustomers() })
 
   const filtered = (data ?? []).filter((c) => {
     const q = search.toLowerCase()
@@ -143,7 +144,13 @@ export function CustomerListPage() {
         </div>
       </div>
 
-      {!isLoading && filtered.length === 0 ? (
+      {isError ? (
+        <QueryError
+          title="Couldn't load customers"
+          message="The customer list failed to load. Please try again."
+          onRetry={() => refetch()}
+        />
+      ) : !isLoading && filtered.length === 0 ? (
         <EmptyState
           icon={<Users className="h-12 w-12" />}
           title={search || statusFilter ? "No customers match your filters" : "No customers yet"}

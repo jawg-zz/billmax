@@ -6,7 +6,8 @@ import { PageHeader } from "@/components/shared/PageHeader"
 import { PageTransition } from "@/components/shared/PageTransition"
 import { DataTable, type Column } from "@/components/shared/DataTable"
 import { StatusBadge } from "@/components/shared/StatusBadge"
-import { EmptyState } from "@/components/ui/EmptyState"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { QueryError } from "@/components/shared/QueryError"
 import { FormField } from "@/components/ui/FormField"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -31,7 +32,7 @@ export function TicketListPage() {
   const [filter, setFilter] = useState("")
   const [form, setForm] = useState<TicketCreate>({ customer_id: "", subject: "", description: "" })
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["tickets", filter],
     queryFn: () => listTickets(filter ? { status: filter } : undefined),
   })
@@ -133,7 +134,13 @@ export function TicketListPage() {
         ))}
       </div>
 
-      {!isLoading && (data ?? []).length === 0 ? (
+      {isError ? (
+        <QueryError
+          title="Couldn't load tickets"
+          message="The ticket list failed to load. Please try again."
+          onRetry={() => refetch()}
+        />
+      ) : !isLoading && (data ?? []).length === 0 ? (
         <EmptyState
           icon={<MessageSquare className="h-12 w-12" />}
           title={filter ? "No tickets match this status" : "No support tickets yet"}

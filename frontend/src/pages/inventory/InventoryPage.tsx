@@ -17,7 +17,8 @@ import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
 import { FormField } from "@/components/ui/FormField"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { EmptyState } from "@/components/ui/EmptyState"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { QueryError } from "@/components/shared/QueryError"
 import { useToast } from "@/components/ui/Toaster"
 import { CpeDiagnosticsPanel } from "@/components/diagnostics/CpeDiagnosticsPanel"
 import {
@@ -89,7 +90,7 @@ function CpeDevicesTab() {
   const [form, setForm] = useState<CpeDeviceCreate>(emptyCpeForm())
   const [assignForm, setAssignForm] = useState<CpeDeviceAssign>({ customer_id: "", subscription_id: "" })
 
-  const { data: devices, isLoading } = useQuery({
+  const { data: devices, isLoading, isError, refetch } = useQuery({
     queryKey: ["cpe-devices"],
     queryFn: () => listCpeDevices(),
   })
@@ -260,7 +261,13 @@ function CpeDevicesTab() {
           </Dialog>
         }
       />
-      {!isLoading && (devices ?? []).length === 0 ? (
+      {isError ? (
+        <QueryError
+          title="Couldn't load CPE devices"
+          message="The device list failed to load. Please try again."
+          onRetry={() => refetch()}
+        />
+      ) : !isLoading && (devices ?? []).length === 0 ? (
         <EmptyState
           icon={<Monitor className="h-12 w-12" />}
           title="No CPE devices"
@@ -334,7 +341,7 @@ function StockTab() {
     min_stock_level: 0,
   })
 
-  const { data: items, isLoading } = useQuery({
+  const { data: items, isLoading, isError: itemsError, refetch: refetchItems } = useQuery({
     queryKey: ["inventory-stock"],
     queryFn: () => listInventoryStock(),
   })
@@ -458,7 +465,13 @@ function StockTab() {
           </Dialog>
         }
       />
-      {!isLoading && (items ?? []).length === 0 ? (
+      {itemsError ? (
+        <QueryError
+          title="Couldn't load stock"
+          message="The stock list failed to load. Please try again."
+          onRetry={() => refetchItems()}
+        />
+      ) : !isLoading && (items ?? []).length === 0 ? (
         <EmptyState
           icon={<Package className="h-12 w-12" />}
           title="No stock items"

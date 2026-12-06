@@ -8,6 +8,8 @@ import { PageHeader } from "@/components/shared/PageHeader"
 import { PageTransition } from "@/components/shared/PageTransition"
 import { DataTable, type Column } from "@/components/shared/DataTable"
 import { StatusBadge } from "@/components/shared/StatusBadge"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { QueryError } from "@/components/shared/QueryError"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { FormField } from "@/components/ui/FormField"
@@ -167,7 +169,7 @@ function InvoiceActions({ invoice }: { invoice: Invoice }) {
 
 export function InvoiceListPage() {
   const navigate = useNavigate()
-  const { data: invoices, isLoading } = useQuery({ queryKey: ["invoices"], queryFn: () => listInvoices() })
+  const { data: invoices, isLoading, isError, refetch } = useQuery({ queryKey: ["invoices"], queryFn: () => listInvoices() })
   const { data: customers } = useQuery({ queryKey: ["customers"], queryFn: () => listCustomers() })
   const custMap = new Map(customers?.map((c) => [c.id, c]))
 
@@ -196,12 +198,18 @@ export function InvoiceListPage() {
     <PageTransition>
       <PageHeader title="Invoices" description={`${invoices?.length ?? 0} billing records`} />
 
-      {!isLoading && (invoices ?? []).length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 px-4 text-center rounded-lg border-2 border-dashed border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/30">
-          <Receipt className="h-12 w-12 text-gray-300 dark:text-gray-600 mb-4" />
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">No invoices yet</h3>
-          <p className="text-sm text-gray-500 dark:text-gray-400 max-w-sm mb-6">Invoices are generated automatically when billing runs</p>
-        </div>
+      {isError ? (
+        <QueryError
+          title="Couldn't load invoices"
+          message="The invoice list failed to load. Please try again."
+          onRetry={() => refetch()}
+        />
+      ) : !isLoading && (invoices ?? []).length === 0 ? (
+        <EmptyState
+          icon={<Receipt className="h-12 w-12" />}
+          title="No invoices yet"
+          description="Invoices are generated automatically when billing runs"
+        />
       ) : (
         <DataTable columns={columns} data={invoices ?? []} loading={isLoading} pageSize={25} minWidth="700px" />
       )}

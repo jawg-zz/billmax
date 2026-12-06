@@ -1,6 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/Skeleton"
+import { QueryError } from "@/components/shared/QueryError"
+import { chartLegendStyle } from "@/lib/chart"
 import { PieChart, Pie, Cell, Legend, ResponsiveContainer } from "recharts"
 import { StatusBadge } from "@/components/shared/StatusBadge"
 import { planReport, exportCsv } from "@/services/reports"
@@ -9,12 +12,32 @@ import { Download, Radio, DollarSign } from "lucide-react"
 const COLORS = ["#0c8ee7", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#f97316"]
 
 export default function PlansTab() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["report-plans"],
     queryFn: () => planReport(),
   })
 
-  if (isLoading) return <div className="text-center py-8 text-muted-foreground">Loading...</div>
+  if (isError) {
+    return (
+      <QueryError
+        title="Couldn't load plans report"
+        message="The plans report failed to load. Please try again."
+        onRetry={() => refetch()}
+      />
+    )
+  }
+  if (isLoading) {
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {Array.from({ length: 2 }).map((_, i) => (
+            <Skeleton key={i} className="h-80 w-full rounded-xl" />
+          ))}
+        </div>
+        <Skeleton className="h-64 w-full rounded-xl" />
+      </div>
+    )
+  }
   if (!data) return null
 
   return (
@@ -41,7 +64,7 @@ export default function PlansTab() {
                     <Cell key={i} fill={COLORS[i % COLORS.length]} />
                   ))}
                 </Pie>
-                <Legend />
+                <Legend wrapperStyle={chartLegendStyle} />
               </PieChart>
             </ResponsiveContainer>
           </CardContent>
@@ -61,22 +84,23 @@ export default function PlansTab() {
                     <Cell key={i} fill={COLORS[i % COLORS.length]} />
                   ))}
                 </Pie>
-                <Legend />
+                <Legend wrapperStyle={chartLegendStyle} />
               </PieChart>
             </ResponsiveContainer>
           </CardContent>
         </Card>
       </div>
       <div className="rounded-xl border border-border/50 overflow-hidden shadow-card">
-        <table className="w-full text-sm">
+        <div className="overflow-x-auto scrollbar-thin">
+        <table className="w-full min-w-[600px] text-sm">
           <thead>
             <tr className="border-b bg-muted/50">
-              <th className="text-left px-4 py-2">Plan</th>
-              <th className="text-left px-4 py-2">Type</th>
-              <th className="text-left px-4 py-2">Speed</th>
-              <th className="text-right px-4 py-2">Price</th>
-              <th className="text-right px-4 py-2">Subscribers</th>
-              <th className="text-right px-4 py-2">Monthly Revenue</th>
+              <th className="text-left px-4 py-2 whitespace-nowrap">Plan</th>
+              <th className="text-left px-4 py-2 whitespace-nowrap">Type</th>
+              <th className="text-left px-4 py-2 whitespace-nowrap">Speed</th>
+              <th className="text-right px-4 py-2 whitespace-nowrap">Price</th>
+              <th className="text-right px-4 py-2 whitespace-nowrap">Subscribers</th>
+              <th className="text-right px-4 py-2 whitespace-nowrap">Monthly Revenue</th>
             </tr>
           </thead>
           <tbody>
@@ -92,6 +116,7 @@ export default function PlansTab() {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
     </div>
   )

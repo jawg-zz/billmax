@@ -28,10 +28,10 @@ export function StatsCard({ title, value, icon: Icon, color, subtitle, trend, tr
   return (
     <Card className="card-hover border-border/50 bg-card overflow-hidden">
       <CardContent className="p-3 md:p-4">
-        <div className="flex items-start justify-between">
-          <div className="space-y-1">
-            <p className="stats-label">{title}</p>
-            <p className="stats-value">{value}</p>
+        <div className="flex items-start justify-between gap-2">
+          <div className="space-y-1 min-w-0">
+            <p className="stats-label truncate">{title}</p>
+            <p className="text-lg sm:text-2xl font-bold tracking-tight tabular-nums leading-tight break-words">{value}</p>
             {(subtitle || trend) && (
               <div className="flex items-center gap-2">
                 {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
@@ -50,7 +50,7 @@ export function StatsCard({ title, value, icon: Icon, color, subtitle, trend, tr
               </div>
             )}
           </div>
-          <div className={cn("flex h-8 w-8 md:h-10 md:w-10 items-center justify-center rounded-xl bg-gradient-to-br shadow-sm", gradient)}>
+          <div className={cn("flex h-8 w-8 md:h-10 md:w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br shadow-sm", gradient)}>
             <Icon className="h-4 w-4 md:h-5 md:w-5 text-white" />
           </div>
         </div>

@@ -2,6 +2,8 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recha
 import { useQuery } from "@tanstack/react-query"
 import api from "@/services/api"
 import { Skeleton } from "@/components/ui/Skeleton"
+import { QueryError } from "@/components/shared/QueryError"
+import { chartAxisTick } from "@/lib/chart"
 
 const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -18,7 +20,7 @@ function CustomTooltip({ active, payload, label }: any) {
 }
 
 export function RevenueChart() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["revenue-chart"],
     queryFn: async () => {
       const res = await api.get("/invoices", { params: { limit: 500 } })
@@ -41,6 +43,17 @@ export function RevenueChart() {
       return months
     },
   })
+
+  if (isError) {
+    return (
+      <QueryError
+        title="Couldn't load revenue"
+        message="The revenue chart failed to load."
+        onRetry={() => refetch()}
+        className="h-64 py-6"
+      />
+    )
+  }
 
   if (isLoading) {
     return (
@@ -69,17 +82,15 @@ export function RevenueChart() {
         <BarChart data={data ?? []}>
           <XAxis
             dataKey="name"
-            fontSize={12}
             tickLine={false}
             axisLine={false}
-            tick={{ fill: "hsl(var(--muted-foreground))" }}
+            tick={chartAxisTick}
           />
           <YAxis
-            fontSize={12}
             tickLine={false}
             axisLine={false}
             tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`}
-            tick={{ fill: "hsl(var(--muted-foreground))" }}
+            tick={chartAxisTick}
           />
           <Tooltip content={<CustomTooltip />} cursor={{ fill: "hsl(var(--muted) / 0.5)" }} />
           <Bar dataKey="revenue" fill="hsl(var(--primary))" radius={[6, 6, 0, 0]} maxBarSize={48} />

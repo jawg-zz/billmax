@@ -3,7 +3,10 @@ import { useQuery } from "@tanstack/react-query"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/Skeleton"
+import { QueryError } from "@/components/shared/QueryError"
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from "recharts"
+import { chartAxisTick, chartLegendStyle, chartTooltipProps } from "@/lib/chart"
 import { collectionsReport, exportCsv } from "@/services/reports"
 import { useDateRange } from "./useDateRange"
 import { Download, DollarSign, Banknote, AlertTriangle, TrendingUp } from "lucide-react"
@@ -13,7 +16,7 @@ export default function CollectionsTab() {
   const [to, setTo] = useState("")
   const [params, setParams] = useState<{ from_date?: string; to_date?: string }>({})
   const { presets } = useDateRange()
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["report-collections", params],
     queryFn: () => collectionsReport(params),
   })
@@ -27,7 +30,27 @@ export default function CollectionsTab() {
     })
   }
 
-  if (isLoading) return <div className="text-center py-8 text-muted-foreground">Loading...</div>
+  if (isError) {
+    return (
+      <QueryError
+        title="Couldn't load collections report"
+        message="The collections report failed to load. Please try again."
+        onRetry={() => refetch()}
+      />
+    )
+  }
+  if (isLoading) {
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-28 w-full rounded-xl" />
+          ))}
+        </div>
+        <Skeleton className="h-72 w-full rounded-xl" />
+      </div>
+    )
+  }
   if (!data) return null
 
   return (
@@ -47,7 +70,7 @@ export default function CollectionsTab() {
             {p.label}
           </Button>
         ))}
-        <div className="w-px h-8 bg-border mx-1" />
+        <div className="hidden sm:block w-px h-8 bg-border mx-1" />
         <div className="space-y-1">
           <label className="text-xs font-medium">From</label>
           <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-8" />
@@ -107,10 +130,10 @@ export default function CollectionsTab() {
           <CardContent className="h-72">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.monthly}>
-                <XAxis dataKey="label" fontSize={11} tickLine={false} axisLine={false} />
-                <YAxis fontSize={11} tickLine={false} axisLine={false} tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
-                <Tooltip formatter={(v: number) => `KES ${v.toLocaleString()}`} />
-                <Legend />
+                <XAxis dataKey="label" tick={chartAxisTick} tickLine={false} axisLine={false} />
+                <YAxis tick={chartAxisTick} tickLine={false} axisLine={false} tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
+                <Tooltip {...chartTooltipProps} formatter={(v: number) => `KES ${v.toLocaleString()}`} />
+                <Legend wrapperStyle={chartLegendStyle} />
                 <Bar dataKey="collected" name="Collected" fill="#10b981" radius={[4, 4, 0, 0]} />
                 <Bar dataKey="outstanding" name="Outstanding" fill="#f59e0b" radius={[4, 4, 0, 0]} />
               </BarChart>

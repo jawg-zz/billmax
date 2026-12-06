@@ -7,6 +7,8 @@ import {
   getHotspotPurchaseStatus,
   getHotspotVoucherStatus,
   redeemHotspotVoucher,
+  connectHotspotDevice,
+  type HotspotConnectResponse,
   type HotspotPlan,
   type HotspotVoucher,
 } from "@/services/hotspot"
@@ -59,6 +61,14 @@ interface PortalCopy {
   smsSent: string
   howToConnect: string
   connectSteps: string[]
+  enterCodeOnLogin: string
+  connectingTitle: string
+  connectingBody: string
+  onlineTitle: string
+  onlineBody: string
+  expiresLabel: string
+  continueToInternet: string
+  codeFallback: string
   buyAnother: string
   redeemTitle: string
   redeemHint: string
@@ -131,6 +141,14 @@ const COPY: Record<Lang, PortalCopy> = {
       "Open any browser — the WiFi page will appear.",
       "Enter your code above and tap Connect.",
     ],
+    enterCodeOnLogin: "Enter this code on the WiFi login page.",
+    connectingTitle: "Connecting you…",
+    connectingBody: "Hang on while we activate your device on the WiFi.",
+    onlineTitle: "You're online!",
+    onlineBody: "Your device is now connected to the WiFi.",
+    expiresLabel: "Expires",
+    continueToInternet: "Continue to internet",
+    codeFallback: "Your code (keep it as a backup)",
     buyAnother: "Buy another package",
     redeemTitle: "Already have a code?",
     redeemHint: "Enter the code printed on your voucher or sent to you by SMS.",
@@ -201,6 +219,14 @@ const COPY: Record<Lang, PortalCopy> = {
       "Fungua kivinjari chochote — ukurasa wa WiFi utaonekana.",
       "Weka code yako hapo juu na ugonge Unganisha.",
     ],
+    enterCodeOnLogin: "Weka code hii kwenye ukurasa wa kuingia wa WiFi.",
+    connectingTitle: "Tunakuunganisha…",
+    connectingBody: "Tafadhali subiri tunapowasha kifaa chako kwenye WiFi.",
+    onlineTitle: "Umeunganishwa!",
+    onlineBody: "Kifaa chako sasa kimeunganishwa na WiFi.",
+    expiresLabel: "Inaisha",
+    continueToInternet: "Endelea kwenye intaneti",
+    codeFallback: "Code yako (ihifadhi kama chelezo)",
     buyAnother: "Nunua kifurushi kingine",
     redeemTitle: "Una code tayari?",
     redeemHint: "Weka code iliyoandikwa kwenye voucher au iliyotumwa kwako kwa SMS.",
@@ -316,6 +342,51 @@ function errorDetail(error: unknown): string | undefined {
   return typeof detail === "string" ? detail : undefined
 }
 
+const DEVICE_STORAGE_KEYS = {
+  mac: "hotspot_device_mac",
+  ip: "hotspot_device_ip",
+  linkOrig: "hotspot_device_link_orig",
+} as const
+
+function readSessionValue(key: string): string {
+  try {
+    return sessionStorage.getItem(key)?.trim() ?? ""
+  } catch {
+    return ""
+  }
+}
+
+function writeSessionValue(key: string, value: string): void {
+  try {
+    if (value) sessionStorage.setItem(key, value)
+  } catch {
+    // Session storage can be unavailable (private mode); params still work in memory.
+  }
+}
+
+function safeLinkOrig(raw: string): string | null {
+  if (!raw) return null
+  try {
+    const url = new URL(raw, window.location.origin)
+    return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null
+  } catch {
+    return null
+  }
+}
+
+function formatExpiry(value: string | null): string | null {
+  if (!value) return null
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return null
+  return date.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  })
+}
+
 function statusLabel(status: string, copy: PortalCopy): string {
   switch (status) {
     case "active":
@@ -340,6 +411,18 @@ export function HotspotPortalPage() {
   const copy = COPY[lang]
   const [searchParams] = useSearchParams()
   const codeParam = searchParams.get("code")?.trim() ?? ""
+
+  const [device] = useState(() => {
+    const mac = searchParams.get("mac")?.trim() || readSessionValue(DEVICE_STORAGE_KEYS.mac)
+    const ip = searchParams.get("ip")?.trim() || readSessionValue(DEVICE_STORAGE_KEYS.ip)
+    const linkOrig =
+      (searchParams.get("link-orig") ?? searchParams.get("link_orig") ?? "").trim() ||
+      readSessionValue(DEVICE_STORAGE_KEYS.linkOrig)
+    writeSessionValue(DEVICE_STORAGE_KEYS.mac, mac)
+    writeSessionValue(DEVICE_STORAGE_KEYS.ip, ip)
+    writeSessionValue(DEVICE_STORAGE_KEYS.linkOrig, linkOrig)
+    return { mac, ip, linkOrig }
+  })
 
   const [tab, setTab] = useState<"buy" | "redeem">("buy")
 
@@ -368,6 +451,15 @@ export function HotspotPortalPage() {
   const [smsSent, setSmsSent] = useState(false)
   const [copied, setCopied] = useState(false)
   const [sending, setSending] = useState(false)
+
+  type ConnectPhase = "idle" | "connecting" | "online" | "offline"
+  const [connectPhase, setConnectPhase] = useState<ConnectPhase>("idle")
+  const [connectResult, setConnectResult] = useState<HotspotConnectResponse | null>(null)
+  const [connectResultCode, setConnectResultCode] = useState("")
+  const connectRequestRef = useRef("")
+  const connectCacheRef = useRef(
+    new Map<string, { result: HotspotConnectResponse | null; online: boolean }>(),
+  )
 
   const busy = phase === "pending" || sending
 
@@ -437,6 +529,10 @@ export function HotspotPortalPage() {
     setVoucherCode(null)
     setSmsSent(false)
     setCopied(false)
+    connectRequestRef.current = ""
+    setConnectPhase("idle")
+    setConnectResult(null)
+    setConnectResultCode("")
   }
 
   const selectPlan = (plan: HotspotPlan) => {
@@ -460,6 +556,10 @@ export function HotspotPortalPage() {
     setVoucher(null)
     setVoucherCode(null)
     setSmsSent(false)
+    connectRequestRef.current = ""
+    setConnectPhase("idle")
+    setConnectResult(null)
+    setConnectResultCode("")
     setSending(true)
     setPhase("pending")
     try {
@@ -479,10 +579,11 @@ export function HotspotPortalPage() {
     }
   }
 
-  const copyCode = async () => {
-    if (!voucherCode) return
+  const copyCode = async (value?: string | null) => {
+    const codeToCopy = (value ?? voucherCode ?? "").trim()
+    if (!codeToCopy) return
     try {
-      await navigator.clipboard.writeText(voucherCode)
+      await navigator.clipboard.writeText(codeToCopy)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
@@ -603,6 +704,142 @@ export function HotspotPortalPage() {
     }
   }, [codeParam, copy])
 
+  const buyActiveCode =
+    phase === "success" && voucherCode ? voucherCode.trim().toUpperCase() : ""
+  const redeemActiveCode = redeemVoucher?.code ? redeemVoucher.code.trim().toUpperCase() : ""
+  const activeCode = tab === "buy" ? buyActiveCode : redeemActiveCode
+
+  useEffect(() => {
+    if (!activeCode) return
+    const cached = connectCacheRef.current.get(activeCode)
+    if (cached) {
+      setConnectResult(cached.result)
+      setConnectResultCode(activeCode)
+      setConnectPhase(cached.online ? "online" : "offline")
+      return
+    }
+    if (connectRequestRef.current === activeCode) return
+    connectRequestRef.current = activeCode
+    const requestedCode = activeCode
+    setConnectPhase("connecting")
+    setConnectResult(null)
+    setConnectResultCode("")
+
+    const apply = (result: HotspotConnectResponse | null, online: boolean) => {
+      if (requestedCode !== connectRequestRef.current) return
+      connectCacheRef.current.set(requestedCode, { result, online })
+      setConnectResult(result)
+      setConnectResultCode(requestedCode)
+      setConnectPhase(online ? "online" : "offline")
+    }
+
+    connectHotspotDevice({
+      code: requestedCode,
+      ...(device.mac ? { mac: device.mac } : {}),
+      ...(device.ip ? { ip: device.ip } : {}),
+    })
+      .then((result) => apply(result, result.online))
+      .catch(() => apply(null, false))
+  }, [activeCode, device.mac, device.ip])
+
+  const connectPending = Boolean(activeCode) && connectResultCode !== activeCode
+  const connectOnline =
+    Boolean(activeCode) && connectResultCode === activeCode && connectPhase === "online"
+  const connectOffline =
+    Boolean(activeCode) && connectResultCode === activeCode && connectPhase !== "online"
+
+  const onlineVoucher = connectResult?.voucher ?? voucher ?? redeemVoucher ?? null
+  const onlinePlanName =
+    onlineVoucher?.plan_name ??
+    (tab === "buy" ? (purchase?.planName ?? selectedPlan?.name) : null) ??
+    "—"
+  const onlineExpiryValue = connectResult?.expires_at ?? onlineVoucher?.expires_at ?? null
+  const onlineExpiry =
+    formatExpiry(onlineExpiryValue) ??
+    (onlineVoucher ? voucherValidity(onlineVoucher, copy) : copy.noTimeLimit)
+  const onlineCode = (connectResult?.code ?? activeCode).trim()
+
+  const continueToInternet = () => {
+    const target = safeLinkOrig(device.linkOrig)
+    if (target) {
+      window.location.href = target
+      return
+    }
+    const url = new URL(window.location.href)
+    url.searchParams.delete("code")
+    window.location.replace(url.toString())
+  }
+
+  const renderConnectingCard = () => (
+    <Card className="border-emerald-200 dark:border-emerald-900">
+      <CardContent className="space-y-4 p-6 text-center">
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950/50">
+          <Loader2 className="h-8 w-8 animate-spin text-emerald-600 dark:text-emerald-400" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-xl font-bold">{copy.connectingTitle}</h2>
+          <p className="text-sm text-muted-foreground">{copy.connectingBody}</p>
+        </div>
+        <div className="rounded-xl border border-dashed bg-muted/40 px-3 py-3">
+          <p className="text-2xs uppercase tracking-wide text-muted-foreground">{copy.yourCode}</p>
+          <p className="mt-1 select-all break-all font-mono text-xl font-bold tracking-[0.15em]">
+            {activeCode || "—"}
+          </p>
+        </div>
+      </CardContent>
+    </Card>
+  )
+
+  const renderOnlineCard = () => (
+    <Card className="border-emerald-300 dark:border-emerald-800">
+      <CardContent className="space-y-5 p-5 text-center">
+        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950/50">
+          <Wifi className="h-9 w-9 text-emerald-600 dark:text-emerald-400" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-2xl font-bold">{copy.onlineTitle}</h2>
+          <p className="text-sm text-muted-foreground">{copy.onlineBody}</p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 text-left">
+          <div className="rounded-xl bg-muted/60 p-3">
+            <p className="text-2xs uppercase tracking-wide text-muted-foreground">
+              {copy.planLabel}
+            </p>
+            <p className="mt-0.5 text-sm font-semibold">{onlinePlanName}</p>
+          </div>
+          <div className="rounded-xl bg-muted/60 p-3">
+            <p className="text-2xs uppercase tracking-wide text-muted-foreground">
+              {copy.expiresLabel}
+            </p>
+            <p className="mt-0.5 text-sm font-semibold">{onlineExpiry}</p>
+          </div>
+        </div>
+
+        <Button
+          size="lg"
+          className="w-full bg-emerald-600 text-base font-semibold hover:bg-emerald-700"
+          onClick={continueToInternet}
+        >
+          <ArrowRight className="mr-2 h-4 w-4" /> {copy.continueToInternet}
+        </Button>
+
+        <div className="rounded-xl border border-dashed border-muted-foreground/20 bg-muted/40 px-3 py-3">
+          <p className="text-2xs uppercase tracking-wide text-muted-foreground">
+            {copy.codeFallback}
+          </p>
+          <p className="mt-1 select-all break-all font-mono text-lg font-bold tracking-[0.15em]">
+            {onlineCode || "—"}
+          </p>
+          <Button variant="ghost" size="sm" className="mt-1" onClick={() => void copyCode(onlineCode)}>
+            {copied ? <Check className="mr-1.5 h-3.5 w-3.5" /> : <Copy className="mr-1.5 h-3.5 w-3.5" />}
+            {copied ? copy.copied : copy.copyCode}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  )
+
   const languageToggle = (
     <div className="flex items-center rounded-full border bg-muted p-0.5 text-xs" role="group" aria-label="Language">
       {(["en", "sw"] as Lang[]).map((option) => (
@@ -624,6 +861,12 @@ export function HotspotPortalPage() {
 
   const renderBuy = () => {
     if (phase === "success" && voucherCode) {
+      if (connectOnline) {
+        return <div className="space-y-3">{renderOnlineCard()}</div>
+      }
+      if (connectPending) {
+        return <div className="space-y-3">{renderConnectingCard()}</div>
+      }
       return (
         <div className="space-y-3">
           <Card className="border-emerald-200 dark:border-emerald-900">
@@ -636,13 +879,19 @@ export function HotspotPortalPage() {
                 <p className="text-sm text-muted-foreground">{copy.yourCode}</p>
               </div>
 
+              {connectOffline && (
+                <p className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                  {copy.enterCodeOnLogin}
+                </p>
+              )}
+
               <div className="rounded-2xl border-2 border-dashed border-emerald-300 bg-emerald-50 px-4 py-6 dark:border-emerald-800 dark:bg-emerald-950/30">
                 <p className="select-all break-all font-mono text-3xl font-extrabold tracking-[0.15em] text-emerald-700 dark:text-emerald-300 sm:text-4xl">
                   {voucherCode}
                 </p>
               </div>
 
-              <Button size="lg" className="w-full" onClick={copyCode}>
+              <Button size="lg" className="w-full" onClick={() => void copyCode(voucherCode)}>
                 {copied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}
                 {copied ? copy.copied : copy.copyCode}
               </Button>
@@ -864,6 +1113,12 @@ export function HotspotPortalPage() {
   const renderRedeem = () => {
     const left = redeemVoucher ? timeLeft(redeemVoucher, copy) : null
     const status = redeemVoucher?.status
+    if (redeemVoucher && connectOnline) {
+      return <div className="space-y-3">{renderOnlineCard()}</div>
+    }
+    if (redeemVoucher && connectPending) {
+      return <div className="space-y-3">{renderConnectingCard()}</div>
+    }
     return (
       <div className="space-y-3">
         <Card>
@@ -948,9 +1203,22 @@ export function HotspotPortalPage() {
               )}
 
               {status === "active" && (
-                <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-                  {redeemNotice || copy.connected}
+                <div
+                  className={cn(
+                    "rounded-lg px-3 py-2 text-sm font-medium",
+                    connectOffline
+                      ? "bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300"
+                      : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300",
+                  )}
+                >
+                  {connectOffline ? copy.enterCodeOnLogin : redeemNotice || copy.connected}
                 </div>
+              )}
+
+              {status === "unused" && connectOffline && (
+                <p className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
+                  {copy.enterCodeOnLogin}
+                </p>
               )}
 
               {(status === "expired" || status === "revoked" || status === "used") && (

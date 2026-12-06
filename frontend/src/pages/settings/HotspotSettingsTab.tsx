@@ -1,9 +1,10 @@
 import type { Dispatch, SetStateAction } from "react"
-import { Plus, RotateCcw, Trash2, Wifi } from "lucide-react"
+import { AlertCircle, Plus, RefreshCw, RotateCcw, Trash2, Wifi } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { FormField } from "@/components/ui/FormField"
 import { Select } from "@/components/ui/select"
+import type { Router } from "@/services/routers"
 import { SaveBar, SettingsSection } from "./SettingsSection"
 import {
   getKenyanHotspotPlans,
@@ -16,6 +17,12 @@ import {
 interface HotspotSettingsTabProps {
   plans: HotspotPlanForm[]
   setPlans: Dispatch<SetStateAction<HotspotPlanForm[]>>
+  routerId: string
+  setRouterId: (value: string) => void
+  routers: Router[]
+  routersLoading: boolean
+  routersError: boolean
+  onRetryRouters: () => void
   onSave: () => void
   isSaving: boolean
   status: SaveStatus | null
@@ -55,12 +62,27 @@ function planErrors(plan: HotspotPlanForm): PlanErrors {
 export function HotspotSettingsTab({
   plans,
   setPlans,
+  routerId,
+  setRouterId,
+  routers,
+  routersLoading,
+  routersError,
+  onRetryRouters,
   onSave,
   isSaving,
   status,
 }: HotspotSettingsTabProps) {
   const errors = plans.map(planErrors)
   const hasErrors = errors.some((planError) => Object.keys(planError).length > 0)
+
+  const activeRouters = routers.filter((router) => router.is_active)
+  const routerOptions = activeRouters.map((router) => ({
+    value: router.id,
+    label: router.location ? `${router.name} · ${router.location}` : router.name,
+  }))
+  if (routerId && !routerOptions.some((option) => option.value === routerId)) {
+    routerOptions.push({ value: routerId, label: "Selected router (inactive)" })
+  }
 
   const updatePlan = (index: number, patch: Partial<HotspotPlanForm>) =>
     setPlans((current) =>
@@ -77,9 +99,58 @@ export function HotspotSettingsTab({
 
   return (
     <SettingsSection
-      title="Hotspot packages"
-      description="Voucher packages offered on the public hotspot portal. When none are saved, the portal uses the built-in Kenyan defaults."
+      title="Hotspot settings"
+      description="Connect the public hotspot portal to your MikroTik router and manage the voucher packages it offers."
     >
+      <div className="space-y-4 rounded-lg border p-4">
+        <div className="space-y-1">
+          <h4 className="text-sm font-semibold text-foreground">Hotspot router</h4>
+          <p className="text-sm text-muted-foreground">
+            Customers are authorized automatically on this router after payment or code
+            redemption.
+          </p>
+        </div>
+
+        <FormField label="Router">
+          <Select
+            value={routerId}
+            onChange={(event) => setRouterId(event.target.value)}
+            options={routerOptions}
+            placeholder={
+              routersLoading
+                ? "Loading routers…"
+                : activeRouters.length === 0
+                  ? "No active routers"
+                  : "No router (manual code entry)"
+            }
+            disabled={routersLoading}
+          />
+        </FormField>
+
+        {routersError && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
+            <span className="flex items-center gap-2 text-destructive">
+              <AlertCircle className="h-4 w-4" aria-hidden="true" />
+              Could not load routers.
+            </span>
+            <Button type="button" variant="outline" size="sm" onClick={onRetryRouters}>
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              Retry
+            </Button>
+          </div>
+        )}
+
+        <div className="space-y-2 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+          <p>
+            Autoconnect needs a MikroTik hotspot router. Point the hotspot portal URL at this
+            router and include the device placeholders:
+          </p>
+          <code className="block break-all rounded bg-background/70 px-2 py-1 font-mono text-2xs">
+            /hotspot?mac=$(mac)&amp;ip=$(ip)&amp;link-orig=$(link-orig)
+          </code>
+        </div>
+      </div>
+
       {plans.length === 0 ? (
         <div className="space-y-4 rounded-lg border border-dashed p-6 text-center">
           <Wifi className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden="true" />
@@ -217,7 +288,7 @@ export function HotspotSettingsTab({
         onSave={onSave}
         isSaving={isSaving}
         status={status}
-        label="Save packages"
+        label="Save hotspot settings"
         disabled={hasErrors}
       />
     </SettingsSection>

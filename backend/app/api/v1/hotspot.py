@@ -13,6 +13,7 @@ from app.models.organization import Organization
 from app.models.settings import OrgSettings
 from app.models.user import User
 from app.schemas.hotspot import (
+    HotspotConnectRequest,
     HotspotPurchaseRequest,
     HotspotRedeemRequest,
     HotspotSendSmsRequest,
@@ -21,6 +22,7 @@ from app.schemas.hotspot import (
 from app.services.hotspot_service import (
     KENYAN_HOTSPOT_PLANS,
     HotspotVoucherError,
+    authorize_hotspot_device,
     expire_overdue_vouchers,
     find_voucher_for_transaction,
     generate_voucher_batch,
@@ -56,6 +58,9 @@ def _voucher_dict(voucher: HotspotVoucher) -> dict:
         "customer_id": str(voucher.customer_id) if voucher.customer_id else None,
         "phone": voucher.phone,
         "mpesa_transaction_id": voucher.mpesa_transaction_id,
+        "authorized_mac": voucher.authorized_mac,
+        "authorized_ip": voucher.authorized_ip,
+        "router_id": str(voucher.router_id) if voucher.router_id else None,
         "created_at": _iso(voucher.created_at),
         "activated_at": _iso(voucher.activated_at),
         "expires_at": _iso(voucher.expires_at),
@@ -242,6 +247,60 @@ async def public_redeem_voucher(
     except HotspotVoucherError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
     return _voucher_dict(voucher)
+
+
+@router.post("/connect")
+async def public_connect_device(
+    data: HotspotConnectRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Activate a voucher and authorize the connecting device for internet.
+
+    When the captive portal supplies the client ``mac`` (and optionally
+    ``ip``) the device is added to the hotspot router's bypass list so it is
+    online immediately, without a second login.  Router problems never block
+    activation; the response reports whether the device is actually online.
+    """
+    try:
+        voucher = await redeem_voucher(db, data.code)
+    except HotspotVoucherError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    authorization: dict = {"authorized": False, "reason": "no_mac"}
+    if data.mac:
+        authorization = await authorize_hotspot_device(
+            db, voucher, data.mac, data.ip
+        )
+
+    authorized = bool(authorization.get("authorized"))
+    reason = authorization.get("reason")
+    if authorized:
+        message = "Connected. This device is now online."
+    elif not data.mac:
+        message = (
+            "Voucher activated. Share your device MAC address to connect "
+            "automatically."
+        )
+    elif reason == "no_hotspot_router":
+        message = (
+            "Voucher activated, but no hotspot router is configured. "
+            "Use the voucher code on the hotspot login page."
+        )
+    else:
+        message = (
+            "Voucher activated, but the router could not authorize this device. "
+            "Use the voucher code on the hotspot login page."
+        )
+
+    return {
+        "status": voucher.status,
+        "online": authorized,
+        "authorized": authorized,
+        "code": voucher.code,
+        "expires_at": _iso(voucher.expires_at),
+        "voucher": _voucher_dict(voucher),
+        "message": message,
+    }
 
 
 async def _resolve_organization(

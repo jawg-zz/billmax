@@ -35,6 +35,12 @@ class HotspotRedeemRequest(BaseModel):
     code: str = Field(min_length=1)
 
 
+class HotspotConnectRequest(BaseModel):
+    code: str = Field(min_length=1)
+    mac: str | None = Field(default=None, max_length=32)
+    ip: str | None = Field(default=None, max_length=64)
+
+
 class HotspotPurchaseRequest(BaseModel):
     phone: str = Field(min_length=7, max_length=20)
     organization_id: uuid.UUID | None = None

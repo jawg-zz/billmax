@@ -121,6 +121,124 @@ class MikroTikBackend(ProvisioningBackend):
             if api:
                 await asyncio.to_thread(api.close)
 
+    async def add_hotspot_binding(
+        self, mac: str, ip: str | None = None, comment: str | None = None
+    ) -> dict:
+        """Create an ``/ip/hotspot/ip-binding`` bypass for a device.
+
+        Idempotent: when a binding already exists for the MAC address it is
+        returned instead of creating a duplicate.  Never raises.
+        """
+        api = None
+        target = (mac or "").strip()
+        if not target:
+            return {"success": False, "error": "MAC address is required"}
+        try:
+            api = await asyncio.to_thread(self._get_connection)
+            bindings = await asyncio.to_thread(
+                lambda: list(api("/ip/hotspot/ip-binding/print"))
+            )
+            wanted = target.lower()
+            for binding in bindings:
+                if str(binding.get("mac-address") or "").strip().lower() == wanted:
+                    return {
+                        "success": True,
+                        "existing": True,
+                        "id": binding.get(".id"),
+                        "binding": binding,
+                    }
+
+            params = {"type": "bypassed", "mac-address": target}
+            if ip:
+                params["address"] = ip
+            if comment:
+                params["comment"] = comment
+            added = await asyncio.to_thread(
+                lambda: list(api("/ip/hotspot/ip-binding/add", **params))
+            )
+            return {
+                "success": True,
+                "existing": False,
+                "id": added[0].get(".id") if added else None,
+                "binding": added[0] if added else None,
+            }
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+        finally:
+            if api:
+                await asyncio.to_thread(api.close)
+
+    async def remove_hotspot_binding(
+        self, mac: str, comment: str | None = None
+    ) -> dict:
+        """Remove hotspot IP bindings matching the MAC address or comment.
+
+        A missing binding is treated as success.  Never raises.
+        """
+        api = None
+        target = (mac or "").strip().lower()
+        try:
+            api = await asyncio.to_thread(self._get_connection)
+            bindings = await asyncio.to_thread(
+                lambda: list(api("/ip/hotspot/ip-binding/print"))
+            )
+            removed: list[str] = []
+            for binding in bindings:
+                mac_matches = target and (
+                    str(binding.get("mac-address") or "").strip().lower() == target
+                )
+                comment_matches = bool(comment) and (
+                    str(binding.get("comment") or "") == str(comment)
+                )
+                if not (mac_matches or comment_matches):
+                    continue
+                binding_id = binding.get(".id")
+                if binding_id is None:
+                    continue
+                await asyncio.to_thread(
+                    lambda bid=binding_id: list(
+                        api("/ip/hotspot/ip-binding/remove", **{".id": bid})
+                    )
+                )
+                removed.append(binding_id)
+            return {"success": True, "removed": len(removed), "ids": removed}
+        except Exception as e:
+            return {"success": False, "error": str(e), "removed": 0}
+        finally:
+            if api:
+                await asyncio.to_thread(api.close)
+
+    async def kick_hotspot_active(self, mac: str) -> dict:
+        """Best-effort removal of an active hotspot session for a MAC."""
+        api = None
+        target = (mac or "").strip().lower()
+        if not target:
+            return {"success": True, "kicked": 0, "ids": []}
+        try:
+            api = await asyncio.to_thread(self._get_connection)
+            sessions = await asyncio.to_thread(
+                lambda: list(api("/ip/hotspot/active/print"))
+            )
+            kicked: list[str] = []
+            for session in sessions:
+                if str(session.get("mac-address") or "").strip().lower() != target:
+                    continue
+                session_id = session.get(".id")
+                if session_id is None:
+                    continue
+                await asyncio.to_thread(
+                    lambda sid=session_id: list(
+                        api("/ip/hotspot/active/remove", **{".id": sid})
+                    )
+                )
+                kicked.append(session_id)
+            return {"success": True, "kicked": len(kicked), "ids": kicked}
+        except Exception as e:
+            return {"success": False, "error": str(e), "kicked": 0}
+        finally:
+            if api:
+                await asyncio.to_thread(api.close)
+
     async def ping(self, address: str, count: int = 4) -> dict:
         """Ping an address from the router and return the raw summary row."""
         api = None

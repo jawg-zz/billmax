@@ -8,6 +8,7 @@ from app.database import get_db
 from app.dependencies import AdminOnly, AnyStaff
 from app.models.router import Router
 from app.models.user import User
+from app.provisioning.generic import GenericHttpBackend
 from app.provisioning.routeros import MikroTikBackend
 from app.schemas.router import (
     RouterBootstrapApplyRequest,
@@ -115,6 +116,82 @@ def _probe_candidates(port: int | None, use_tls: bool | None):
     return [(port, bool(use_tls))]
 
 
+def _classify_generic_error(error_text: str | None) -> str:
+    """Map a GenericHttpBackend/socket error to a device diagnostic code."""
+    text = (error_text or "").lower()
+    if any(
+        keyword in text
+        for keyword in (
+            "ssl",
+            "tls",
+            "certificate",
+            "handshake",
+            "wrong version number",
+            "record layer",
+        )
+    ):
+        return "tls_error"
+    if any(
+        keyword in text
+        for keyword in (
+            "name or service not known",
+            "nodename nor servname",
+            "getaddrinfo",
+            "name resolution",
+            "no address associated",
+            "temporary failure in name resolution",
+        )
+    ):
+        return "dns"
+    if any(
+        keyword in text
+        for keyword in (
+            "refused",
+            "econnrefused",
+            "errno 111",
+        )
+    ):
+        return "refused"
+    if any(
+        keyword in text
+        for keyword in (
+            "timed out",
+            "timeout",
+            "etimedout",
+            "errno 110",
+            "no route to host",
+            "network is unreachable",
+            "unreachable",
+        )
+    ):
+        return "timeout"
+    return "unknown"
+
+
+def _generic_error_hint(code: str) -> str:
+    return {
+        "timeout": (
+            "Device did not respond in time — check the LAN/VPN path and firewall"
+        ),
+        "refused": (
+            "Connection refused — confirm the device web UI is enabled and the "
+            "port is correct"
+        ),
+        "dns": "Host name could not be resolved — use an IP address or fix DNS",
+        "tls_error": "TLS handshake failed — try HTTPS on 443 or disable TLS",
+        "unknown": (
+            "Check the host and port and confirm the device web UI is reachable"
+        ),
+    }[code]
+
+
+def _generic_probe_port(port: int | None, use_tls: bool | None) -> tuple[int, bool]:
+    tls = bool(use_tls)
+    if port is not None:
+        return port, tls
+    return (443 if tls else 80), tls
+
+
 @router.get("", response_model=list[RouterRead])
 async def list_routers(
     skip: int = Query(0, ge=0),
@@ -185,14 +262,52 @@ async def probe_router(
     first and API-SSL (8729) second, so a single call works for either setup.
     Failures return HTTP 200 with structured diagnostics for the setup UI.
     """
-    if data.type != "mikrotik_routeros":
+    if data.type == "freeradius":
         return RouterProbeResponse(
             success=False,
-            message=f"Unsupported router type '{data.type}'",
+            message="RADIUS is not a device and cannot be probed over HTTP",
             diagnostics={
                 "code": "unknown",
-                "hint": "Only MikroTik RouterOS probes are supported",
+                "hint": "Use the MikroTik probe for routers or save RADIUS settings directly",
             },
+        )
+
+    if data.type != "mikrotik_routeros":
+        port, use_tls = _generic_probe_port(data.port, data.use_tls)
+        backend = GenericHttpBackend(
+            host=data.host,
+            port=port,
+            username=data.username,
+            password=data.password,
+            use_tls=use_tls,
+        )
+        result = await backend.test_connection()
+        raw = result.get("details") or {}
+        details = {
+            "host": data.host,
+            "port": raw.get("port", port),
+            "use_tls": use_tls,
+            "reachable": raw.get("reachable", False),
+            "http_status": raw.get("http_status"),
+            "title": raw.get("title"),
+            "server": raw.get("server"),
+            "latency_ms": raw.get("latency_ms"),
+            "tls": raw.get("tls", use_tls),
+        }
+        if result.get("success"):
+            return RouterProbeResponse(
+                success=True,
+                message=result.get("message", "Device is reachable"),
+                details=details,
+            )
+        code = _classify_generic_error(
+            result.get("error") or result.get("message")
+        )
+        return RouterProbeResponse(
+            success=False,
+            message=result.get("message", "Connection failed"),
+            details=details,
+            diagnostics={"code": code, "hint": _generic_error_hint(code)},
         )
 
     attempts: list[tuple[int, bool, dict]] = []
@@ -493,8 +608,29 @@ async def test_router_connection(
             details={"type": "freeradius", "ip": router_obj.ip_address},
         )
     else:
+        # Generic/unknown device: monitoring-only HTTP(S) reachability check.
+        port = router_obj.api_port
+        if port in (None, 8728):
+            # 8728 is the RouterOS default; a generic device normally serves
+            # its web UI on 80/443.
+            port = 443 if router_obj.use_tls else 80
+        backend = GenericHttpBackend(
+            host=router_obj.ip_address,
+            port=port,
+            username=router_obj.username,
+            password=password,
+            use_tls=router_obj.use_tls,
+        )
+        test_res = await backend.test_connection()
+        success = bool(test_res.get("success", False))
+        await record_router_health(
+            db,
+            router_obj,
+            success,
+            None if success else test_res.get("error") or test_res.get("message"),
+        )
         return RouterTestConnectionResponse(
-            success=True,
-            message=f"Router device {router_obj.name} ({router_obj.type}) is configured",
-            details={"type": router_obj.type, "ip": router_obj.ip_address},
+            success=success,
+            message=test_res.get("message", "Test completed"),
+            details=test_res,
         )

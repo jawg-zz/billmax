@@ -5,6 +5,30 @@ import { Select } from "@/components/ui/select"
 import { FormGrid, SaveBar, SettingsGroup, SettingsSection } from "./SettingsSection"
 import type { ProvisioningForm, SaveStatus } from "./types"
 
+interface ToggleRowProps {
+  label: string
+  description: string
+  checked: boolean
+  onChange: (checked: boolean) => void
+}
+
+function ToggleRow({ label, description, checked, onChange }: ToggleRowProps) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-input p-3">
+      <input
+        type="checkbox"
+        className="mt-0.5 h-4 w-4 accent-primary"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium">{label}</span>
+        <span className="block text-xs text-muted-foreground">{description}</span>
+      </span>
+    </label>
+  )
+}
+
 interface ProvisioningSettingsTabProps {
   form: ProvisioningForm
   setForm: Dispatch<SetStateAction<ProvisioningForm>>
@@ -100,6 +124,26 @@ export function ProvisioningSettingsTab({
             />
           </FormField>
         </FormGrid>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title="Automation"
+        description="Control what BillMax does automatically when subscriptions change."
+      >
+        <div className="grid gap-3">
+          <ToggleRow
+            label="Auto-provision new subscriptions"
+            description="Create the network access entry on the router when a subscription is created."
+            checked={form.auto_provision}
+            onChange={(checked) => setForm((f) => ({ ...f, auto_provision: checked }))}
+          />
+          <ToggleRow
+            label="Auto-sync suspend/restore"
+            description="Suspend or restore network access automatically when a subscription is suspended or restored."
+            checked={form.auto_sync_status}
+            onChange={(checked) => setForm((f) => ({ ...f, auto_sync_status: checked }))}
+          />
+        </div>
       </SettingsGroup>
 
       <SaveBar onSave={onSave} isSaving={isSaving} status={status} />

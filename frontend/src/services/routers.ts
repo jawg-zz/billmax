@@ -89,6 +89,51 @@ export interface RouterTestConnectionResponse {
   details: Record<string, unknown> | null
 }
 
+export type BootstrapRisk = "low" | "medium" | "high"
+
+export interface RouterBootstrapAction {
+  id: string
+  title: string
+  description: string
+  risk: BootstrapRisk
+  exists: boolean
+  path: string
+  params: Record<string, unknown>
+  blocked?: boolean
+  hint?: string
+}
+
+export interface RouterBootstrapPreview {
+  router_id: string
+  actions: RouterBootstrapAction[]
+  warnings?: string[]
+}
+
+export interface RouterBootstrapPreviewParams {
+  portal_host?: string
+  server_ip?: string
+  radius_secret?: string
+}
+
+export interface RouterBootstrapApplyRequest extends RouterBootstrapPreviewParams {
+  actions?: string[]
+}
+
+export interface RouterBootstrapApplyResult {
+  success: boolean
+  applied?: string[]
+  skipped?: string[]
+  errors?: string[]
+  entries?: Array<Record<string, unknown>>
+}
+
+export interface RouterBootstrapRollbackResult {
+  success?: boolean
+  removed?: string[]
+  errors?: string[]
+  entries?: Array<Record<string, unknown>>
+}
+
 export async function listRouters(params?: { skip?: number; limit?: number }) {
   const res = await api.get("/routers", { params })
   return res.data as Router[]
@@ -121,4 +166,25 @@ export async function probeRouter(data: RouterProbeRequest) {
 export async function testRouterConnection(id: string) {
   const res = await api.post(`/routers/${id}/test-connection`)
   return res.data as RouterTestConnectionResponse
+}
+
+export async function previewRouterBootstrap(
+  id: string,
+  params?: RouterBootstrapPreviewParams,
+) {
+  const res = await api.get(`/routers/${id}/bootstrap/preview`, { params })
+  return res.data as RouterBootstrapPreview
+}
+
+export async function applyRouterBootstrap(
+  id: string,
+  data?: RouterBootstrapApplyRequest,
+) {
+  const res = await api.post(`/routers/${id}/bootstrap/apply`, data ?? {})
+  return res.data as RouterBootstrapApplyResult
+}
+
+export async function rollbackRouterBootstrap(id: string) {
+  const res = await api.post(`/routers/${id}/bootstrap/rollback`)
+  return res.data as RouterBootstrapRollbackResult
 }

@@ -82,7 +82,7 @@ export interface HotspotPlan {
   id: string
   name: string
   description: string | null
-  price: number
+  price: number | null
   data_limit_mb: number | null
   time_limit_minutes: number | null
   prefix: string | null
@@ -127,6 +127,8 @@ export interface SendVoucherSmsResponse {
   success?: boolean
   sent?: boolean
   sms_sent?: boolean
+  phone?: string
+  provider?: string
   message?: string
   detail?: string
 }

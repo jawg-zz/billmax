@@ -164,7 +164,8 @@ export function HotspotVouchersPage() {
   const smsMut = useMutation({
     mutationFn: ({ id, phone }: { id: string; phone?: string }) => sendVoucherSms(id, phone),
     onSuccess: (result) => {
-      toast("success", "SMS sent", result?.message || "The voucher code was sent by SMS")
+      const detail = result?.message || (result?.phone ? `Sent to ${result.phone}` : undefined)
+      toast("success", "SMS sent", detail || "The voucher code was sent by SMS")
       setSmsTarget(null)
       setSmsPhone("")
     },

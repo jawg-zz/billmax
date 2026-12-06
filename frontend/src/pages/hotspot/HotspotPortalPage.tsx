@@ -253,7 +253,8 @@ function prettyPhone(normalized: string): string {
   return normalized
 }
 
-function formatPrice(value: number): string {
+function formatPrice(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—"
   return value.toLocaleString(undefined, {
     minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
     maximumFractionDigits: 2,
@@ -488,8 +489,13 @@ export function HotspotPortalPage() {
 
   const successPlanName = voucher?.plan_name ?? purchase?.planName ?? selectedPlan?.name ?? "—"
   const successValidity = voucher ? voucherValidity(voucher, copy) : selectedPlan ? planValidity(selectedPlan, copy) : "—"
-  const successPrice = voucher?.price ?? purchase?.amount ?? selectedPlan?.price ?? 0
-  const successPhone = purchase ? prettyPhone(purchase.phone) : ""
+  const successPrice = voucher?.price ?? purchase?.amount ?? selectedPlan?.price ?? null
+  const successPhone = purchase
+    ? prettyPhone(purchase.phone)
+    : voucher?.phone
+      ? prettyPhone(voucher.phone)
+      : ""
+  const showSmsNotice = Boolean(successPhone) && (smsSent || Boolean(voucher?.phone))
 
   // Redeem flow state
   const [redeemCode, setRedeemCode] = useState("")
@@ -605,7 +611,7 @@ export function HotspotPortalPage() {
                 </div>
               </div>
 
-              {smsSent && successPhone && (
+              {showSmsNotice && (
                 <p className="rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-700 dark:bg-blue-950/40 dark:text-blue-300">
                   {copy.smsSent.replace("{phone}", successPhone)}
                 </p>

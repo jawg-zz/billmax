@@ -30,7 +30,24 @@ import { PortalRegisterPage } from "@/pages/portal/PortalRegisterPage"
 import { PortalDashboardPage } from "@/pages/portal/PortalDashboardPage"
 import { PortalInvoicesPage } from "@/pages/portal/PortalInvoicesPage"
 import { PortalTicketsPage } from "@/pages/portal/PortalTicketsPage"
-import type { ReactNode } from "react"
+import { lazy, Suspense, type ReactNode } from "react"
+
+const HotspotPortalPage = lazy(() => import("@/pages/hotspot/HotspotPortalPage"))
+
+function PublicPageFallback() {
+  return (
+    <div className="min-h-[100dvh] flex items-center justify-center bg-background">
+      <div className="flex flex-col items-center gap-3">
+        <div className="h-10 w-10 rounded-xl bg-emerald-600 flex items-center justify-center">
+          <svg className="h-5 w-5 text-white animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.141 0M1.394 9.393c5.857-5.858 15.355-5.858 21.213 0" />
+          </svg>
+        </div>
+        <span className="text-sm text-muted-foreground animate-pulse">Loading WiFi portal...</span>
+      </div>
+    </div>
+  )
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -88,6 +105,14 @@ function AppRoutes() {
         <Route path="/network/ipam" element={<IpamPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
+      <Route
+        path="/hotspot"
+        element={
+          <Suspense fallback={<PublicPageFallback />}>
+            <HotspotPortalPage />
+          </Suspense>
+        }
+      />
       <Route path="/portal/login" element={<PortalLoginPage />} />
       <Route path="/portal/register" element={<PortalRegisterPage />} />
       <Route path="/portal" element={<PortalDashboardPage />} />

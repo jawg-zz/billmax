@@ -5,6 +5,7 @@ import {
   listVouchers,
   getVoucherStats,
   revokeVoucher,
+  sendVoucherSms,
   type HotspotVoucher,
   type HotspotVoucherBatch,
 } from "@/services/hotspot"
@@ -21,7 +22,7 @@ import { EmptyState } from "@/components/ui/EmptyState"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { useToast } from "@/components/ui/Toaster"
 import {
-  Plus, Search, Copy, Printer, Ticket, Wifi, CheckCircle2, XCircle, Ban,
+  Plus, Search, Copy, Printer, Ticket, Wifi, CheckCircle2, XCircle, Ban, MessageSquare,
 } from "lucide-react"
 
 const FILTER_OPTIONS = [
@@ -66,8 +67,31 @@ const emptyForm = (): GenerateForm => ({
   prefix: "",
 })
 
+const PRESETS = [
+  { priceLabel: "KSh 20", validityLabel: "1 hour", price: 20, minutes: 60, planName: "1 Hour" },
+  { priceLabel: "KSh 50", validityLabel: "3 hours", price: 50, minutes: 180, planName: "3 Hours" },
+  { priceLabel: "KSh 100", validityLabel: "1 day", price: 100, minutes: 1440, planName: "1 Day" },
+  { priceLabel: "KSh 300", validityLabel: "7 days", price: 300, minutes: 10080, planName: "7 Days" },
+]
+
 const formatDate = (value: string | null) =>
   value ? new Date(value).toLocaleString() : "—"
+
+const escapeHtml = (value: string) =>
+  value.replace(/[&<>"']/g, (char) => {
+    switch (char) {
+      case "&":
+        return "&amp;"
+      case "<":
+        return "&lt;"
+      case ">":
+        return "&gt;"
+      case '"':
+        return "&quot;"
+      default:
+        return "&#39;"
+    }
+  })
 
 export function HotspotVouchersPage() {
   const { toast } = useToast()
@@ -77,6 +101,8 @@ export function HotspotVouchersPage() {
   const [status, setStatus] = useState("")
   const [search, setSearch] = useState("")
   const [lastBatch, setLastBatch] = useState<HotspotVoucherBatch | null>(null)
+  const [smsTarget, setSmsTarget] = useState<HotspotVoucher | null>(null)
+  const [smsPhone, setSmsPhone] = useState("")
 
   const { data: stats } = useQuery({
     queryKey: ["hotspot-voucher-stats"],
@@ -135,6 +161,38 @@ export function HotspotVouchersPage() {
     },
   })
 
+  const smsMut = useMutation({
+    mutationFn: ({ id, phone }: { id: string; phone?: string }) => sendVoucherSms(id, phone),
+    onSuccess: (result) => {
+      const detail = result?.message || (result?.phone ? `Sent to ${result.phone}` : undefined)
+      toast("success", "SMS sent", detail || "The voucher code was sent by SMS")
+      setSmsTarget(null)
+      setSmsPhone("")
+    },
+    onError: (error: unknown) => {
+      const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
+      toast("error", "Failed to send SMS", detail)
+    },
+  })
+
+  const applyPreset = (preset: (typeof PRESETS)[number]) => {
+    setForm((prev) => ({
+      ...prev,
+      price: preset.price,
+      time_limit_minutes: String(preset.minutes),
+      plan_name: preset.planName,
+      data_limit_mb: "",
+    }))
+  }
+
+  const isPresetActive = (preset: (typeof PRESETS)[number]) =>
+    form.price === preset.price && form.time_limit_minutes === String(preset.minutes)
+
+  const openSmsDialog = (voucher: HotspotVoucher) => {
+    setSmsTarget(voucher)
+    setSmsPhone(voucher.phone ?? "")
+  }
+
   const copyText = async (text: string, label = "Copied to clipboard") => {
     try {
       await navigator.clipboard.writeText(text)
@@ -149,28 +207,51 @@ export function HotspotVouchersPage() {
     void copyText(vouchers.map((v) => v.code).join("\n"), `${vouchers.length} codes copied`)
   }
 
-  const printCodes = () => {
-    if (!vouchers.length) return
+  const printVouchers = (list: HotspotVoucher[], title = "Hotspot Vouchers") => {
+    if (!list.length) return
     const win = window.open("", "_blank")
     if (!win) {
       toast("error", "Allow pop-ups to print voucher codes")
       return
     }
-    const rows = vouchers
+    const cards = list
       .map(
-        (v) =>
-          `<tr><td>${v.code}</td><td>${v.plan_name}</td><td>KES ${v.price.toLocaleString()}</td><td>${
-            v.data_limit_mb ? `${v.data_limit_mb} MB` : "—"
-          }</td><td>${v.time_limit_minutes ? `${v.time_limit_minutes} min` : "—"}</td></tr>`,
+        (v) => `<div class="voucher">
+          <div class="brand">BillMax WiFi</div>
+          <div class="code">${escapeHtml(v.code)}</div>
+          <div class="meta">${escapeHtml(v.plan_name)} · KES ${v.price.toLocaleString()}</div>
+          <div class="meta">${v.data_limit_mb ? `${v.data_limit_mb} MB` : "No data cap"} · ${
+            v.time_limit_minutes ? `${v.time_limit_minutes} min` : "No time limit"
+          }</div>
+          <div class="steps">Connect to BillMax WiFi, open any browser, then enter this code.</div>
+        </div>`,
       )
       .join("")
     win.document.write(
-      `<html><head><title>Hotspot Vouchers</title><style>body{font-family:system-ui,sans-serif;padding:24px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ddd;padding:8px;text-align:left;font-size:13px}th{background:#f3f4f6}h1{font-size:18px}</style></head><body><h1>Hotspot Vouchers</h1><table><thead><tr><th>Code</th><th>Plan</th><th>Price</th><th>Data</th><th>Time</th></tr></thead><tbody>${rows}</tbody></table></body></html>`,
+      `<html><head><title>${escapeHtml(title)}</title><style>
+        @page{margin:12mm}
+        body{font-family:system-ui,-apple-system,sans-serif;padding:16px;color:#111827}
+        h1{font-size:18px;margin:0 0 4px}
+        .sub{font-size:12px;color:#6b7280;margin:0 0 16px}
+        .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+        .voucher{border:1px dashed #9ca3af;border-radius:10px;padding:12px;break-inside:avoid}
+        .brand{font-size:10px;font-weight:700;color:#059669;text-transform:uppercase;letter-spacing:.06em}
+        .code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:20px;font-weight:800;letter-spacing:.12em;margin:6px 0}
+        .meta{font-size:11px;color:#374151;line-height:1.5}
+        .steps{font-size:10px;color:#6b7280;margin-top:6px}
+        @media print{body{padding:0}}
+      </style></head><body>
+        <h1>${escapeHtml(title)}</h1>
+        <p class="sub">${list.length} code${list.length === 1 ? "" : "s"}</p>
+        <div class="grid">${cards}</div>
+      </body></html>`,
     )
     win.document.close()
     win.focus()
     win.print()
   }
+
+  const printCodes = () => printVouchers(vouchers)
 
   const columns: Column<HotspotVoucher>[] = [
     {
@@ -230,19 +311,29 @@ export function HotspotVouchersPage() {
       key: "actions",
       header: "",
       cell: (v) => (
-        <div className="flex justify-end">
+        <div className="flex justify-end gap-1">
           {(v.status === "unused" || v.status === "active") && (
-            <Button
-              variant="ghost"
-              size="icon"
-              title="Revoke voucher"
-              disabled={revokeMut.isPending}
-              onClick={() => {
-                if (confirm(`Revoke voucher ${v.code}?`)) revokeMut.mutate(v.id)
-              }}
-            >
-              <Ban className="h-4 w-4 text-destructive" />
-            </Button>
+            <>
+              <Button
+                variant="ghost"
+                size="icon"
+                title="Send SMS"
+                onClick={() => openSmsDialog(v)}
+              >
+                <MessageSquare className="h-4 w-4 text-primary" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                title="Revoke voucher"
+                disabled={revokeMut.isPending}
+                onClick={() => {
+                  if (confirm(`Revoke voucher ${v.code}?`)) revokeMut.mutate(v.id)
+                }}
+              >
+                <Ban className="h-4 w-4 text-destructive" />
+              </Button>
+            </>
           )}
         </div>
       ),
@@ -283,6 +374,24 @@ export function HotspotVouchersPage() {
                     }}
                     className="space-y-4"
                   >
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium text-muted-foreground">Quick KES packages</p>
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {PRESETS.map((preset) => (
+                          <Button
+                            key={preset.price}
+                            type="button"
+                            size="sm"
+                            variant={isPresetActive(preset) ? "default" : "outline"}
+                            className="h-auto flex-col items-start gap-0.5 py-2"
+                            onClick={() => applyPreset(preset)}
+                          >
+                            <span className="text-sm font-semibold">{preset.priceLabel}</span>
+                            <span className="text-2xs font-normal opacity-80">{preset.validityLabel}</span>
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <FormField label="Count" required>
                         <Input
@@ -381,6 +490,13 @@ export function HotspotVouchersPage() {
               >
                 <Copy className="h-4 w-4 mr-1" /> Copy batch
               </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => printVouchers(lastBatch.vouchers, "Hotspot Voucher Batch")}
+              >
+                <Printer className="h-4 w-4 mr-1" /> Print batch
+              </Button>
               <Button variant="ghost" size="sm" onClick={() => setLastBatch(null)}>
                 Dismiss
               </Button>
@@ -425,6 +541,64 @@ export function HotspotVouchersPage() {
             emptyMessage="No vouchers match the selected filters"
           />
         )}
+
+        <Dialog
+          open={!!smsTarget}
+          onOpenChange={(open) => {
+            if (!open) {
+              setSmsTarget(null)
+              setSmsPhone("")
+            }
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Send voucher by SMS</DialogTitle>
+            </DialogHeader>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (smsTarget) {
+                  smsMut.mutate({ id: smsTarget.id, phone: smsPhone.trim() || undefined })
+                }
+              }}
+              className="space-y-4"
+            >
+              <div className="rounded-lg bg-muted/50 p-3 text-sm">
+                <span className="text-muted-foreground">Code</span>{" "}
+                <span className="font-mono font-semibold">{smsTarget?.code ?? "—"}</span>
+                {smsTarget?.plan_name && (
+                  <span className="text-muted-foreground"> · {smsTarget.plan_name}</span>
+                )}
+              </div>
+              <FormField label="Phone number">
+                <Input
+                  type="tel"
+                  inputMode="tel"
+                  value={smsPhone}
+                  onChange={(e) => setSmsPhone(e.target.value)}
+                  placeholder="e.g. 0712 345 678"
+                />
+              </FormField>
+              <p className="text-xs text-muted-foreground">
+                {smsTarget?.phone
+                  ? `Leave blank to send to ${smsTarget.phone}.`
+                  : "Enter the recipient's phone number."}
+              </p>
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setSmsTarget(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={smsMut.isPending || (!smsPhone.trim() && !smsTarget?.phone)}
+                >
+                  {smsMut.isPending ? "Sending..." : "Send SMS"}
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
       </div>
     </PageTransition>
   )

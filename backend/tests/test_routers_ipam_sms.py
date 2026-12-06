@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from app.api.v1 import routers as routers_api
 from app.api.v1 import settings as settings_api
 from app.api.v1.ipam import (
     allocate_ip,
@@ -58,8 +59,35 @@ def test_secret_encryption_roundtrip():
     assert decrypt_secret(cipher) == "s3cret-password"
 
 
+class _FakeRouterBackend:
+    def __init__(
+        self,
+        host=None,
+        port=None,
+        username=None,
+        password=None,
+        use_tls=False,
+    ):
+        self.host = host
+        self.port = port
+        self.username = username
+        self.password = password
+        self.use_tls = use_tls
+
+    async def test_connection(self):
+        return {
+            "success": True,
+            "message": f"Successfully connected to router at {self.host} (fake)",
+            "details": {"identity": "fake", "services": {}},
+        }
+
+
 @pytest.mark.asyncio
-async def test_router_create_encrypts_password_and_tests_connection(db_session):
+async def test_router_create_encrypts_password_and_tests_connection(
+    db_session, monkeypatch
+):
+    # Router rows now always use the real backend, so stub the network client.
+    monkeypatch.setattr(routers_api, "MikroTikBackend", _FakeRouterBackend)
     admin, org_id = await _seed_admin(db_session)
 
     created = await create_router(

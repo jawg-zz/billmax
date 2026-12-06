@@ -4,22 +4,110 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.database import get_db
 from app.dependencies import AdminOnly, AnyStaff
 from app.models.router import Router
 from app.models.user import User
-from app.provisioning.routeros import MikroTikBackend, MockMikroTikBackend
+from app.provisioning.routeros import MikroTikBackend
 from app.schemas.router import (
     RouterCreate,
+    RouterProbeRequest,
+    RouterProbeResponse,
     RouterRead,
     RouterTestConnectionResponse,
     RouterUpdate,
 )
 from app.services.audit_service import log_audit
+from app.services.router_health import record_router_health
 from app.utils.security import decrypt_secret, encrypt_secret
 
 router = APIRouter(prefix="/routers", tags=["routers"])
+
+_ERROR_PRIORITY = ("auth_failed", "tls_error", "refused", "timeout", "unknown")
+
+
+def _classify_connection_error(error_text: str | None) -> str:
+    """Map a driver/socket error message to a user-facing diagnostic code."""
+    text = (error_text or "").lower()
+    if any(
+        keyword in text
+        for keyword in (
+            "authentication",
+            "auth failed",
+            "invalid user",
+            "invalid password",
+            "bad password",
+            "login failed",
+            "cannot log in",
+            "permission denied",
+        )
+    ):
+        return "auth_failed"
+    if any(
+        keyword in text
+        for keyword in (
+            "ssl",
+            "tls",
+            "certificate",
+            "handshake",
+            "wrong version number",
+            "record layer",
+        )
+    ):
+        return "tls_error"
+    if any(
+        keyword in text
+        for keyword in (
+            "refused",
+            "econnrefused",
+            "errno 111",
+        )
+    ):
+        return "refused"
+    if any(
+        keyword in text
+        for keyword in (
+            "timed out",
+            "timeout",
+            "etimedout",
+            "errno 110",
+            "no route to host",
+            "network is unreachable",
+            "unreachable",
+        )
+    ):
+        return "timeout"
+    return "unknown"
+
+
+def _error_hint(code: str) -> str:
+    return {
+        "auth_failed": "Check the username/password",
+        "refused": (
+            "Enable the API service on the router: /ip service enable api"
+        ),
+        "timeout": "Server cannot reach the router — check firewall/VPN",
+        "tls_error": "Try API-SSL on port 8729",
+        "unknown": (
+            "Check the host and port, and confirm the RouterOS API service "
+            "is enabled on the router"
+        ),
+    }[code]
+
+
+def _probe_candidates(port: int | None, use_tls: bool | None):
+    """Return (port, use_tls) pairs to try for an ad-hoc probe.
+
+    With neither value supplied we try plain API then API-SSL.  When only the
+    port is supplied, port 8729 is treated as TLS by default.
+    """
+    if port is None and use_tls is None:
+        return [(8728, False), (8729, True)]
+    if port is None:
+        port = 8729 if use_tls else 8728
+    if use_tls is None:
+        use_tls = port == 8729
+    return [(port, bool(use_tls))]
 
 
 @router.get("", response_model=list[RouterRead])
@@ -63,6 +151,7 @@ async def create_router(
         type=data.type,
         location=data.location,
         is_active=data.is_active,
+        use_tls=data.use_tls,
     )
     db.add(router_obj)
     await db.commit()
@@ -78,6 +167,73 @@ async def create_router(
         new_values={"name": router_obj.name, "ip_address": router_obj.ip_address},
     )
     return router_obj
+
+
+@router.post("/probe", response_model=RouterProbeResponse)
+async def probe_router(
+    data: RouterProbeRequest,
+    user: User = Depends(AdminOnly),
+):
+    """Probe an unconfigured router before saving it.
+
+    When neither port nor use_tls is supplied, plain API (8728) is tried
+    first and API-SSL (8729) second, so a single call works for either setup.
+    Failures return HTTP 200 with structured diagnostics for the setup UI.
+    """
+    if data.type != "mikrotik_routeros":
+        return RouterProbeResponse(
+            success=False,
+            message=f"Unsupported router type '{data.type}'",
+            diagnostics={
+                "code": "unknown",
+                "hint": "Only MikroTik RouterOS probes are supported",
+            },
+        )
+
+    attempts: list[tuple[int, bool, dict]] = []
+    for port, use_tls in _probe_candidates(data.port, data.use_tls):
+        backend = MikroTikBackend(
+            host=data.host,
+            port=port,
+            username=data.username,
+            password=data.password,
+            use_tls=use_tls,
+        )
+        result = await backend.test_connection()
+        if result.get("success"):
+            raw = result.get("details") or {}
+            return RouterProbeResponse(
+                success=True,
+                message=result.get("message", "Successfully connected to router"),
+                details={
+                    "host": data.host,
+                    "port": port,
+                    "use_tls": use_tls,
+                    "identity": raw.get("identity"),
+                    "version": raw.get("version"),
+                    "board_name": raw.get("board_name"),
+                    "services": raw.get("services") or {},
+                },
+            )
+        attempts.append((port, use_tls, result))
+
+    diagnosed = [
+        (_classify_connection_error(res.get("error") or res.get("message")), res)
+        for _, _, res in attempts
+    ]
+    for code in _ERROR_PRIORITY:
+        for attempt_code, res in diagnosed:
+            if attempt_code == code:
+                return RouterProbeResponse(
+                    success=False,
+                    message=res.get("message", "Connection failed"),
+                    diagnostics={"code": code, "hint": _error_hint(code)},
+                )
+    return RouterProbeResponse(
+        success=False,
+        message="Connection failed",
+        diagnostics={"code": "unknown", "hint": _error_hint("unknown")},
+    )
 
 
 @router.get("/{router_id}", response_model=RouterRead)
@@ -185,23 +341,25 @@ async def test_router_connection(
 
     password = decrypt_secret(router_obj.password_encrypted)
     if router_obj.type == "mikrotik_routeros":
-        if settings.PROVISIONING_BACKEND == "routeros" and not settings.DEBUG:
-            backend = MikroTikBackend(
-                host=router_obj.ip_address,
-                port=router_obj.api_port,
-                username=router_obj.username,
-                password=password,
-            )
-        else:
-            backend = MockMikroTikBackend(
-                host=router_obj.ip_address,
-                port=router_obj.api_port,
-                username=router_obj.username,
-                password=password,
-            )
+        # A saved Router row is a real device, so always use the real backend
+        # regardless of the global PROVISIONING_BACKEND setting.
+        backend = MikroTikBackend(
+            host=router_obj.ip_address,
+            port=router_obj.api_port,
+            username=router_obj.username,
+            password=password,
+            use_tls=router_obj.use_tls,
+        )
         test_res = await backend.test_connection()
+        success = bool(test_res.get("success", False))
+        await record_router_health(
+            db,
+            router_obj,
+            success,
+            None if success else test_res.get("error") or test_res.get("message"),
+        )
         return RouterTestConnectionResponse(
-            success=test_res.get("success", False),
+            success=success,
             message=test_res.get("message", "Test completed"),
             details=test_res,
         )

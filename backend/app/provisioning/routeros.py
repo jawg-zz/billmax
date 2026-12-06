@@ -1,9 +1,26 @@
 import asyncio
+import ssl
 
 from librouteros import connect
 
 from app.config import settings
 from app.provisioning.base import ProvisioningBackend
+
+
+def _unverified_ssl_context() -> ssl.SSLContext:
+    """Build an SSL context for RouterOS API-SSL.
+
+    RouterOS ships a self-signed certificate that is unique per device and is
+    not issued by a public CA, so hostname and certificate verification are
+    intentionally disabled.  This protects against accidental plaintext API
+    traffic (the password is still sent over TLS), but it does *not* protect
+    against an active man-in-the-middle.  Prefer a VPN or private network
+    between BillMax and the router when confidentiality matters.
+    """
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
 
 
 class MikroTikBackend(ProvisioningBackend):
@@ -15,19 +32,25 @@ class MikroTikBackend(ProvisioningBackend):
         port: int | None = None,
         username: str | None = None,
         password: str | None = None,
+        use_tls: bool = False,
     ):
         self.host = host
         self.port = port
         self.username = username
         self.password = password
+        self.use_tls = use_tls
 
     def _get_connection(self):
+        ssl_wrapper = None
+        if self.use_tls:
+            ssl_wrapper = _unverified_ssl_context().wrap_socket
         return connect(
             host=self.host or settings.ROUTEROS_HOST or "127.0.0.1",
             port=self.port or settings.ROUTEROS_PORT or 8728,
             username=self.username or settings.ROUTEROS_USERNAME or "admin",
             password=self.password or settings.ROUTEROS_PASSWORD or "",
             timeout=10,
+            ssl_wrapper=ssl_wrapper,
         )
 
     async def _call(self, method: str, *args, **kwargs) -> dict:
@@ -71,15 +94,72 @@ class MikroTikBackend(ProvisioningBackend):
             if api:
                 await asyncio.to_thread(api.close)
 
+    async def _detect_services(self, api) -> dict:
+        """Best-effort detection of the services configured on the router."""
+
+        async def _exists(paths: tuple[str, ...]) -> bool:
+            for path in paths:
+                try:
+                    await asyncio.to_thread(lambda p=path: list(api(p)))
+                    return True
+                except Exception:
+                    continue
+            return False
+
+        return {
+            "hotspot": await _exists(
+                ("/ip/hotspot/server/print", "/ip/hotspot/print")
+            ),
+            "ppp": await _exists(
+                ("/ppp/secret/print", "/interface/pppoe-server/print")
+            ),
+            "dhcp": await _exists(("/ip/dhcp-server/print",)),
+            "wireless": await _exists(("/interface/wireless/print",)),
+        }
+
     async def test_connection(self) -> dict:
         api = None
         try:
             api = await asyncio.to_thread(self._get_connection)
-            identity = await asyncio.to_thread(lambda: list(api("/system/identity/print")))
-            name = identity[0].get("name", "MikroTik") if identity else "MikroTik"
-            return {"success": True, "message": f"Successfully connected to MikroTik router ({name})"}
+
+            identity_rows = await asyncio.to_thread(
+                lambda: list(api("/system/identity/print"))
+            )
+            name = (
+                identity_rows[0].get("name")
+                if identity_rows
+                else None
+            ) or "MikroTik"
+
+            resource: dict = {}
+            try:
+                resource_rows = await asyncio.to_thread(
+                    lambda: list(api("/system/resource/print"))
+                )
+                if resource_rows:
+                    resource = resource_rows[0]
+            except Exception:
+                resource = {}
+
+            services = await self._detect_services(api)
+            details = {
+                "identity": name,
+                "version": resource.get("version"),
+                "board_name": resource.get("board-name"),
+                "uptime": resource.get("uptime"),
+                "services": services,
+            }
+            return {
+                "success": True,
+                "message": f"Successfully connected to MikroTik router ({name})",
+                "details": details,
+            }
         except Exception as e:
-            return {"success": False, "message": f"Connection failed: {e}"}
+            return {
+                "success": False,
+                "message": f"Connection failed: {e}",
+                "error": str(e),
+            }
         finally:
             if api:
                 await asyncio.to_thread(api.close)

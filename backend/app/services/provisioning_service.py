@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.logging_config import get_logger
 from app.models.customer import Customer
 from app.models.plan import Plan
 from app.models.provisioning_log import ProvisioningLog
@@ -12,9 +13,12 @@ from app.models.router import Router
 from app.provisioning import get_provisioning_backend
 from app.provisioning.base import ProvisioningBackend
 from app.provisioning.freeradius import FreeRADIUSBackend, MockFreeRADIUSBackend
-from app.provisioning.routeros import MikroTikBackend, MockMikroTikBackend
+from app.provisioning.routeros import MikroTikBackend
 from app.provisioning.registry import get_all_backends
+from app.services.router_health import record_provisioning_health
 from app.utils.security import decrypt_secret
+
+logger = get_logger("provisioning")
 
 
 async def _get_backends_for_sub(
@@ -31,30 +35,39 @@ async def _get_backends_for_sub(
         if router and router.is_active:
             password = decrypt_secret(router.password_encrypted)
             if router.type == "mikrotik_routeros":
-                if settings.PROVISIONING_BACKEND == "routeros" and not settings.DEBUG:
-                    return [
-                        MikroTikBackend(
-                            host=router.ip_address,
-                            port=router.api_port,
-                            username=router.username,
-                            password=password,
-                        )
-                    ]
-                else:
-                    return [
-                        MockMikroTikBackend(
-                            host=router.ip_address,
-                            port=router.api_port,
-                            username=router.username,
-                            password=password,
-                        )
-                    ]
+                # A real Router row always means a real device: never silently
+                # downgrade it to the mock backend based on global settings.
+                return [
+                    MikroTikBackend(
+                        host=router.ip_address,
+                        port=router.api_port,
+                        username=router.username,
+                        password=password,
+                        use_tls=router.use_tls,
+                    )
+                ]
             elif router.type == "freeradius":
                 if settings.DEBUG:
                     return [MockFreeRADIUSBackend()]
                 else:
                     return [FreeRADIUSBackend()]
     return get_all_backends()
+
+
+async def _persist_health_for_sub(
+    db: AsyncSession, sub: Subscription, results: list[dict]
+) -> None:
+    if not sub.router_id:
+        return
+    try:
+        router_obj = await db.get(Router, sub.router_id)
+        await record_provisioning_health(db, router_obj, results)
+    except Exception:  # pragma: no cover - health must never break provisioning
+        logger.exception("Failed to record provisioning health for router %s", sub.router_id)
+        try:
+            await db.rollback()
+        except Exception:
+            logger.exception("Failed to rollback provisioning health update")
 
 
 async def provision_subscription(
@@ -118,6 +131,7 @@ async def provision_subscription(
         results.append({"backend": backend.name, "result": result})
 
     await db.commit()
+    await _persist_health_for_sub(db, sub, results)
     return {
         "success": all(r["result"].get("success", False) for r in results),
         "username": username,
@@ -166,6 +180,7 @@ async def suspend_subscription(
         results.append({"backend": backend.name, "result": result})
 
     await db.commit()
+    await _persist_health_for_sub(db, sub, results)
     return {
         "success": all(r["result"].get("success", False) for r in results),
         "username": username,
@@ -213,6 +228,7 @@ async def restore_subscription(
         results.append({"backend": backend.name, "result": result})
 
     await db.commit()
+    await _persist_health_for_sub(db, sub, results)
     return {
         "success": all(r["result"].get("success", False) for r in results),
         "username": username,
@@ -278,6 +294,7 @@ async def change_subscription_speed(
         results.append({"backend": backend.name, "result": result})
 
     await db.commit()
+    await _persist_health_for_sub(db, sub, results)
     return {
         "success": all(r["result"].get("success", False) for r in results),
         "username": username,
@@ -328,6 +345,7 @@ async def deprovision_subscription(
         results.append({"backend": backend.name, "result": result})
 
     await db.commit()
+    await _persist_health_for_sub(db, sub, results)
     return {
         "success": all(r["result"].get("success", False) for r in results),
         "username": username,

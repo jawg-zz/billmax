@@ -1,6 +1,6 @@
 import { useParams, useNavigate } from "react-router-dom"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
-import { getCustomer, updateCustomer } from "@/services/customers"
+import { getCustomer, updateCustomer, getCustomerWallet, listCustomerWalletTransactions, type WalletTransaction } from "@/services/customers"
 import { listInvoices, type Invoice } from "@/services/invoices"
 import { listSubscriptions, type Subscription } from "@/services/subscriptions"
 import { listTickets } from "@/services/tickets"
@@ -11,12 +11,13 @@ import { DataTable, type Column } from "@/components/shared/DataTable"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/select"
-import { ArrowLeft, Mail, Phone, MapPin, CreditCard, UserCheck, Pencil, Calendar } from "lucide-react"
+import { ArrowLeft, Mail, Phone, MapPin, CreditCard, UserCheck, Pencil, Calendar, Wallet } from "lucide-react"
 import { PageTransition } from "@/components/shared/PageTransition"
 import { CardSkeleton } from "@/components/ui/Skeleton"
 import { EmptyState } from "@/components/ui/EmptyState"
 import { useToast } from "@/components/ui/Toaster"
 import { CustomerQuickActions } from "@/components/customers/CustomerQuickActions"
+import { cn } from "@/lib/utils"
 
 const invoiceCols: Column<Invoice>[] = [
   { key: "invoice_number", header: "#" },
@@ -86,6 +87,18 @@ export function CustomerDetailPage() {
     enabled: !!id,
   })
   const mpesaTx = mpesaResp?.transactions ?? []
+
+  const { data: wallet, isLoading: walletLoading } = useQuery({
+    queryKey: ["customer-wallet", id],
+    queryFn: () => getCustomerWallet(id!),
+    enabled: !!id,
+  })
+
+  const { data: walletTransactions, isLoading: walletTxLoading } = useQuery({
+    queryKey: ["customer-wallet-transactions", id],
+    queryFn: () => listCustomerWalletTransactions(id!, { limit: 10 }),
+    enabled: !!id,
+  })
 
   if (isLoading) return (
     <PageTransition>
@@ -201,6 +214,91 @@ export function CustomerDetailPage() {
       </div>
 
       <CustomerQuickActions customer={customer} />
+
+      <Card className="mb-6">
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <CardTitle>
+              <div className="flex items-center gap-2">
+                <Wallet className="h-4 w-4 text-muted-foreground" />
+                Wallet / Credit
+              </div>
+            </CardTitle>
+            <div className="text-right">
+              <p className="text-xs text-muted-foreground">Current Balance</p>
+              <p className="text-xl font-semibold tracking-tight">
+                {walletLoading
+                  ? "…"
+                  : `KES ${(wallet?.wallet_balance ?? 0).toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}`}
+              </p>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {walletTxLoading ? (
+            <p className="text-sm text-muted-foreground">Loading credit transactions…</p>
+          ) : !walletTransactions || walletTransactions.length === 0 ? (
+            <EmptyState
+              title="No credit transactions"
+              description="This customer has no wallet transactions yet."
+              className="py-8"
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left text-xs uppercase tracking-wider text-muted-foreground">
+                    <th className="py-2 pr-4 font-medium">Date</th>
+                    <th className="py-2 pr-4 font-medium">Type</th>
+                    <th className="py-2 pr-4 font-medium">Amount</th>
+                    <th className="py-2 pr-4 font-medium">Balance After</th>
+                    <th className="py-2 font-medium">Description</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {walletTransactions.map((tx: WalletTransaction) => {
+                    const isCredit = tx.transaction_type.toLowerCase() === "credit"
+                    return (
+                      <tr key={tx.id} className="border-b last:border-0">
+                        <td className="py-2 pr-4 whitespace-nowrap text-muted-foreground">
+                          {new Date(tx.created_at).toLocaleDateString()}
+                        </td>
+                        <td className="py-2 pr-4">
+                          <span
+                            className={cn(
+                              "inline-flex rounded-full px-2 py-0.5 text-xs font-medium capitalize",
+                              isCredit
+                                ? "bg-green-500/10 text-green-700 dark:text-green-400"
+                                : "bg-destructive/10 text-destructive",
+                            )}
+                          >
+                            {tx.transaction_type}
+                          </span>
+                        </td>
+                        <td
+                          className={cn(
+                            "py-2 pr-4 font-medium whitespace-nowrap",
+                            isCredit ? "text-green-700 dark:text-green-400" : "text-destructive",
+                          )}
+                        >
+                          {isCredit ? "+" : "-"}KES {Math.abs(tx.amount).toLocaleString()}
+                        </td>
+                        <td className="py-2 pr-4 whitespace-nowrap">
+                          KES {tx.balance_after.toLocaleString()}
+                        </td>
+                        <td className="py-2 text-muted-foreground">{tx.description || "—"}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {customer.notes && (
         <Card className="mb-6">

@@ -68,3 +68,34 @@ export async function rejectCustomer(id: string) {
   const res = await api.post(`/customers/${id}/reject`)
   return res.data as Customer
 }
+
+export interface WalletBalance {
+  customer_id: string
+  wallet_balance: number
+  credit_balance: number
+}
+
+export interface WalletTransaction {
+  id: string
+  customer_id: string
+  organization_id: string
+  amount: number
+  balance_after: number
+  transaction_type: string
+  description: string | null
+  reference_id: string | null
+  created_at: string
+}
+
+export async function getCustomerWallet(id: string) {
+  const res = await api.get(`/customers/${id}/wallet`)
+  return res.data as WalletBalance
+}
+
+export async function listCustomerWalletTransactions(
+  id: string,
+  params?: { skip?: number; limit?: number },
+) {
+  const res = await api.get(`/customers/${id}/wallet/transactions`, { params })
+  return res.data as WalletTransaction[]
+}

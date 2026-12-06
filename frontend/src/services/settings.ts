@@ -26,3 +26,18 @@ export async function saveOrganization(data: Record<string, string>): Promise<{ 
   const res = await api.put("/settings/organization", data)
   return res.data
 }
+
+export interface SmsTestResult {
+  success: boolean
+  message: string
+  error: string | null
+}
+
+export async function sendTestSms(data: {
+  to: string
+  message?: string
+  config?: Record<string, any>
+}): Promise<SmsTestResult> {
+  const res = await api.post("/settings/sms/test", data)
+  return res.data as SmsTestResult
+}

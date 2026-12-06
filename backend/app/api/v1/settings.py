@@ -57,6 +57,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "routeros_username": "admin",
         "routeros_password": "",
         "radius_db_url": "",
+        "auto_provision": False,
+        "auto_sync_status": True,
     },
     # WhatsApp
     "whatsapp": {
@@ -118,6 +120,8 @@ _LEGACY_FLAT_KEYS: dict[str, tuple[str, ...]] = {
     "smtp_password": ("email", "smtp_password"),
     "smtp_from": ("email", "from_address"),
     "provisioning_backend": ("provisioning", "backend"),
+    "provisioning_auto_provision": ("provisioning", "auto_provision"),
+    "provisioning_auto_sync_status": ("provisioning", "auto_sync_status"),
     "routeros_host": ("provisioning", "routeros_host"),
     "routeros_port": ("provisioning", "routeros_port"),
     "routeros_username": ("provisioning", "routeros_username"),

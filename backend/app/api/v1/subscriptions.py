@@ -17,6 +17,7 @@ from app.schemas.subscription import (
     SubscriptionUpdate,
 )
 from app.services import cpe_diagnostics_service
+from app.services.auto_provisioning import maybe_auto_provision, maybe_auto_sync_status
 from app.services.subscription_service import SubscriptionService
 from app.services.audit_service import log_audit
 
@@ -74,6 +75,9 @@ async def create_subscription(
     await log_audit(db, organization_id=user.organization_id, user_id=user.id,
                      action="create", resource_type="subscription", resource_id=str(sub.id),
                      new_values={"customer_id": str(data.customer_id), "plan_id": str(data.plan_id)})
+    await db.commit()
+    # Best-effort provisioning: failures never change the create result.
+    await maybe_auto_provision(db, sub)
     return sub
 
 
@@ -121,6 +125,7 @@ async def update_subscription(
         "suspended": ["active", "cancelled"],
         "cancelled": [],
     }
+    old_status = None
     if data.status is not None:
         # Fetch current subscription to check transition
         curr = await db.execute(
@@ -132,6 +137,7 @@ async def update_subscription(
         current_sub = curr.scalar_one_or_none()
         if not current_sub:
             raise HTTPException(status_code=404, detail="Subscription not found")
+        old_status = current_sub.status
         allowed = VALID_TRANSITIONS.get(current_sub.status, [])
         if data.status not in allowed and data.status != current_sub.status:
             raise HTTPException(
@@ -158,6 +164,10 @@ async def update_subscription(
     await log_audit(db, organization_id=user.organization_id, user_id=user.id,
                      action="update", resource_type="subscription", resource_id=str(subscription_id),
                      new_values=data.model_dump(exclude_unset=True))
+    await db.commit()
+    if data.status is not None and updated.status != old_status:
+        # Best-effort suspend/restore: failures never change the update result.
+        await maybe_auto_sync_status(db, updated, old_status, updated.status)
     return updated
 
 

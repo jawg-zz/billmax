@@ -4,6 +4,7 @@ export type TabKey =
   | "mpesa"
   | "sms"
   | "provisioning"
+  | "hotspot"
   | "notifications"
 
 export interface SaveStatus {
@@ -51,6 +52,27 @@ export interface ProvisioningForm {
   routeros_username: string
   routeros_password: string
   radius_db_url: string
+}
+
+export interface HotspotPlanForm {
+  id: string
+  name: string
+  description: string
+  price: string
+  validity: string
+  customMinutes: string
+  dataLimitMb: string
+  prefix: string
+}
+
+export interface HotspotPlanConfig {
+  id: string
+  name: string
+  description: string | null
+  price: number
+  data_limit_mb: number | null
+  time_limit_minutes: number
+  prefix: string | null
 }
 
 export interface BillingForm {
@@ -150,4 +172,137 @@ export const defaultSms: SmsForm = {
   },
   africastalking: { username: "", api_key: "" },
   twilio: { account_sid: "", auth_token: "", from_number: "" },
+}
+
+export const hotspotValidityOptions = [
+  { value: "60", label: "1 hour" },
+  { value: "180", label: "3 hours" },
+  { value: "1440", label: "1 day" },
+  { value: "10080", label: "1 week" },
+  { value: "custom", label: "Custom minutes" },
+]
+
+const hotspotValidityPresets = ["60", "180", "1440", "10080"]
+
+export function makeHotspotPlan(): HotspotPlanForm {
+  return {
+    id: "",
+    name: "",
+    description: "",
+    price: "",
+    validity: "60",
+    customMinutes: "",
+    dataLimitMb: "",
+    prefix: "",
+  }
+}
+
+export function getKenyanHotspotPlans(): HotspotPlanForm[] {
+  return [
+    {
+      id: "1h",
+      name: "1 Hour",
+      description: "1 hour of internet access",
+      price: "20",
+      validity: "60",
+      customMinutes: "",
+      dataLimitMb: "",
+      prefix: "",
+    },
+    {
+      id: "3h",
+      name: "3 Hours",
+      description: "3 hours of internet access",
+      price: "50",
+      validity: "180",
+      customMinutes: "",
+      dataLimitMb: "",
+      prefix: "",
+    },
+    {
+      id: "1d",
+      name: "1 Day",
+      description: "1 day of internet access",
+      price: "100",
+      validity: "1440",
+      customMinutes: "",
+      dataLimitMb: "",
+      prefix: "",
+    },
+    {
+      id: "7d",
+      name: "1 Week",
+      description: "1 week of internet access",
+      price: "300",
+      validity: "10080",
+      customMinutes: "",
+      dataLimitMb: "",
+      prefix: "",
+    },
+  ]
+}
+
+function validityFromMinutes(minutes: unknown): Pick<HotspotPlanForm, "validity" | "customMinutes"> {
+  if (minutes === null || minutes === undefined || minutes === "") {
+    return { validity: "custom", customMinutes: "" }
+  }
+  const value = String(Number(minutes))
+  if (hotspotValidityPresets.includes(value)) {
+    return { validity: value, customMinutes: "" }
+  }
+  return { validity: "custom", customMinutes: value }
+}
+
+export function parseHotspotPlans(plans: unknown): HotspotPlanForm[] {
+  if (!Array.isArray(plans)) return []
+  return plans
+    .filter((plan): plan is Record<string, any> => Boolean(plan) && typeof plan === "object")
+    .map((plan) => ({
+      id: plan.id == null ? "" : String(plan.id),
+      name: String(plan.name ?? plan.plan_name ?? ""),
+      description: String(plan.description ?? ""),
+      price: plan.price == null ? "" : String(plan.price),
+      ...validityFromMinutes(plan.time_limit_minutes),
+      dataLimitMb: plan.data_limit_mb == null ? "" : String(plan.data_limit_mb),
+      prefix: plan.prefix == null ? "" : String(plan.prefix),
+    }))
+}
+
+function slugifyName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+  return slug || "plan"
+}
+
+export function buildHotspotPlans(forms: HotspotPlanForm[]): HotspotPlanConfig[] {
+  const usedIds = new Set<string>()
+  return forms.map((form) => {
+    const baseId = form.id.trim() || slugifyName(form.name)
+    let id = baseId
+    let suffix = 2
+    while (usedIds.has(id)) {
+      id = `${baseId}-${suffix}`
+      suffix += 1
+    }
+    usedIds.add(id)
+
+    const minutes =
+      form.validity === "custom" ? Number(form.customMinutes) : Number(form.validity)
+    const dataRaw = form.dataLimitMb.trim()
+    const dataCap = dataRaw === "" ? null : Math.round(Number(dataRaw))
+    const prefix = form.prefix.trim()
+
+    return {
+      id,
+      name: form.name.trim(),
+      description: form.description.trim() || null,
+      price: Number(form.price),
+      data_limit_mb: dataCap === null || !Number.isFinite(dataCap) ? null : dataCap,
+      time_limit_minutes: Math.round(minutes),
+      prefix: prefix || null,
+    }
+  })
 }

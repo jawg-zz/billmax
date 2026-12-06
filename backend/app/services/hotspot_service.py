@@ -17,6 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.logging_config import get_logger
 from app.models.hotspot import HotspotVoucher
 from app.models.mpesa import MpesaTransaction
+from app.models.notification import Notification
+from app.services.sms_service import (
+    get_sms_config,
+    is_sms_enabled,
+    send_sms_via_config,
+)
 
 logger = get_logger("services.hotspot")
 
@@ -24,6 +30,48 @@ logger = get_logger("services.hotspot")
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 8
 MAX_BATCH_SIZE = 500
+
+SMS_SUBJECT = "Hotspot voucher"
+
+# Kenyan market defaults used when an organization has not configured plans.
+KENYAN_HOTSPOT_PLANS: list[dict] = [
+    {
+        "id": "1h",
+        "name": "1 Hour",
+        "description": "1 hour of internet access",
+        "price": 20.0,
+        "data_limit_mb": None,
+        "time_limit_minutes": 60,
+        "prefix": None,
+    },
+    {
+        "id": "3h",
+        "name": "3 Hours",
+        "description": "3 hours of internet access",
+        "price": 50.0,
+        "data_limit_mb": None,
+        "time_limit_minutes": 180,
+        "prefix": None,
+    },
+    {
+        "id": "1d",
+        "name": "1 Day",
+        "description": "1 day of internet access",
+        "price": 100.0,
+        "data_limit_mb": None,
+        "time_limit_minutes": 1440,
+        "prefix": None,
+    },
+    {
+        "id": "7d",
+        "name": "1 Week",
+        "description": "1 week of internet access",
+        "price": 300.0,
+        "data_limit_mb": None,
+        "time_limit_minutes": 10080,
+        "prefix": None,
+    },
+]
 
 
 class HotspotVoucherError(Exception):
@@ -47,6 +95,117 @@ def _ensure_aware(value: datetime | None) -> datetime | None:
 
 def normalize_code(code: str) -> str:
     return (code or "").strip().upper()
+
+
+def normalize_phone(phone: str | None) -> str:
+    """Normalise a Kenyan phone number to the ``254...`` form.
+
+    Accepts ``0712345678``, ``+254712345678`` and ``254712345678`` (also with
+    spaces or punctuation).  Returns an empty string when nothing remains.
+    """
+    cleaned = "".join(c for c in (phone or "") if c.isdigit())
+    if not cleaned:
+        return ""
+    if cleaned.startswith("254"):
+        return cleaned
+    if cleaned.startswith("0"):
+        return "254" + cleaned[1:]
+    return "254" + cleaned
+
+
+def _slugify(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (value or "").strip().lower()).strip("-")
+    return slug or "plan"
+
+
+def normalize_plan(plan: dict) -> dict:
+    """Coerce a configured or default plan into the public plan shape."""
+    name = str(plan.get("name") or plan.get("plan_name") or "Hotspot")
+    raw_id = plan.get("id") or plan.get("plan_id")
+    plan_id = str(raw_id) if raw_id not in (None, "") else _slugify(name)
+
+    price = plan.get("price")
+    try:
+        price = float(price) if price is not None else None
+    except (TypeError, ValueError):
+        price = None
+
+    def _as_int(value):
+        try:
+            return int(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        "id": plan_id,
+        "name": name,
+        "description": plan.get("description"),
+        "price": price,
+        "data_limit_mb": _as_int(plan.get("data_limit_mb")),
+        "time_limit_minutes": _as_int(plan.get("time_limit_minutes")),
+        "prefix": plan.get("prefix"),
+    }
+
+
+def format_duration(minutes: int | None) -> str | None:
+    if not minutes or minutes <= 0:
+        return None
+    if minutes % 10080 == 0:
+        weeks = minutes // 10080
+        return f"{weeks} week" if weeks == 1 else f"{weeks} weeks"
+    if minutes % 1440 == 0:
+        days = minutes // 1440
+        return f"{days} day" if days == 1 else f"{days} days"
+    if minutes % 60 == 0:
+        hours = minutes // 60
+        return f"{hours} hour" if hours == 1 else f"{hours} hours"
+    return f"{minutes} minute" if minutes == 1 else f"{minutes} minutes"
+
+
+def voucher_sms_message(voucher: HotspotVoucher) -> str:
+    duration = format_duration(voucher.time_limit_minutes)
+    validity = f"Valid {duration}." if duration else "Valid until used."
+    return (
+        f"BillMax WiFi: {voucher.plan_name} voucher {voucher.code}. "
+        f"{validity} Connect and enter the code."
+    )
+
+
+async def send_voucher_sms(
+    db: AsyncSession,
+    voucher: HotspotVoucher,
+    recipient: str,
+    *,
+    config: dict | None = None,
+) -> tuple[bool, str | None, str]:
+    """Send a voucher SMS and record a Notification row.
+
+    Returns ``(sent, error, provider)``.  When SMS is disabled nothing is sent
+    and no Notification row is written.  The caller owns the transaction.
+    """
+    if config is None:
+        config = await get_sms_config(db, voucher.organization_id)
+    provider = str(config.get("provider") or "generic_http")
+    if not is_sms_enabled(config):
+        return False, "SMS is not configured or enabled", provider
+
+    message = voucher_sms_message(voucher)
+    sent, error = await send_sms_via_config(config, recipient, message)
+
+    db.add(
+        Notification(
+            organization_id=voucher.organization_id,
+            customer_id=voucher.customer_id,
+            recipient=recipient,
+            subject=SMS_SUBJECT,
+            body=message,
+            channel="sms",
+            status="sent" if sent else "failed",
+            sent_at=datetime.now(timezone.utc) if sent else None,
+            error_message=error,
+        )
+    )
+    return sent, error, provider
 
 
 def generate_code(prefix: str | None = None, length: int = CODE_LENGTH) -> str:
@@ -277,4 +436,18 @@ async def issue_voucher_for_transaction(
         voucher.code,
         voucher.mpesa_transaction_id,
     )
+
+    recipient = normalize_phone(mpesa_tx.phone_number)
+    if recipient:
+        try:
+            sent, error, _provider = await send_voucher_sms(db, voucher, recipient)
+            if error and not sent:
+                logger.warning(
+                    "Hotspot voucher SMS not sent for %s: %s", voucher.code, error
+                )
+        except Exception:  # pragma: no cover - defensive; SMS must never block
+            logger.exception(
+                "Failed to send hotspot voucher SMS for %s", voucher.code
+            )
+
     return voucher

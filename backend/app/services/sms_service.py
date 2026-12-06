@@ -53,6 +53,13 @@ def _as_bool(value: Any, default: bool = False) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on", "enabled"}
 
 
+def is_sms_enabled(config: dict[str, Any] | None) -> bool:
+    """Return whether the resolved SMS config has delivery enabled."""
+    if not config:
+        return bool(settings.SMS_ENABLED)
+    return _as_bool(config.get("enabled"), default=settings.SMS_ENABLED)
+
+
 def _deep_merge(base: dict[str, Any], override: dict[str, Any] | None) -> dict[str, Any]:
     result = {key: (dict(value) if isinstance(value, dict) else value) for key, value in base.items()}
     for key, value in (override or {}).items():
@@ -342,7 +349,7 @@ async def send_sms(
     if config is None:
         config = await get_sms_config(db, organization_id)
 
-    if not _as_bool(config.get("enabled"), default=settings.SMS_ENABLED):
+    if not is_sms_enabled(config):
         db.add(
             Notification(
                 organization_id=organization_id,

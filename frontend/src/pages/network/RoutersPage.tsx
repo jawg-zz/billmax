@@ -22,14 +22,87 @@ import {
   AlertTriangle, ChevronDown, ChevronRight, ShieldCheck, Wand2, Undo2, XCircle,
 } from "lucide-react"
 
+const GENERIC_TYPE = "generic"
+
 const ROUTER_TYPES = [
   { value: "mikrotik_routeros", label: "MikroTik RouterOS" },
   { value: "freeradius", label: "FreeRADIUS" },
-  { value: "other", label: "Other" },
+  { value: GENERIC_TYPE, label: "Generic device (HTTP/TCP, monitor only)" },
 ]
 
-const routerTypeLabel = (type: string) =>
-  ROUTER_TYPES.find((t) => t.value === type)?.label ?? type
+const ROUTER_TYPE_LABELS: Record<string, string> = {
+  mikrotik_routeros: "MikroTik RouterOS",
+  freeradius: "FreeRADIUS",
+  [GENERIC_TYPE]: "Generic device",
+  other: "Other",
+}
+
+const routerTypeLabel = (type: string) => ROUTER_TYPE_LABELS[type] ?? type
+
+const MONITOR_ONLY_NOTE =
+  "This device is monitored only. Provisioning needs RADIUS or a supported driver."
+
+const PROVISIONING_CAPABILITIES = ["provision", "bootstrap"]
+
+const CAPABILITY_LABELS: Record<string, string> = {
+  health: "Health",
+  provision: "Provisioning",
+  bootstrap: "Bootstrap",
+  radius: "RADIUS",
+  monitoring: "Monitoring",
+  identity: "Identity",
+  services: "Services",
+}
+
+function routerCapabilities(router: Router): string[] {
+  if (Array.isArray(router.capabilities)) return router.capabilities
+  return router.type === GENERIC_TYPE
+    ? ["health"]
+    : ["health", "provision", "bootstrap"]
+}
+
+function isMonitorOnly(router: Router): boolean {
+  return !routerCapabilities(router).some(
+    (cap) => PROVISIONING_CAPABILITIES.includes(cap) || cap.startsWith("provision"),
+  )
+}
+
+function capabilityLabels(router: Router): string[] {
+  if (isMonitorOnly(router)) return ["Monitor only"]
+  const labels = routerCapabilities(router).map(
+    (cap) => CAPABILITY_LABELS[cap] ?? cap.charAt(0).toUpperCase() + cap.slice(1),
+  )
+  return Array.from(new Set(labels))
+}
+
+function CapabilityBadges({ router, showNote = false }: { router: Router; showNote?: boolean }) {
+  const monitorOnly = isMonitorOnly(router)
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {capabilityLabels(router).map((label) => (
+        <span
+          key={label}
+          className={cn(
+            "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+            monitorOnly
+              ? "bg-muted text-muted-foreground"
+              : "bg-primary/10 text-primary",
+          )}
+        >
+          {label}
+        </span>
+      ))}
+      {showNote && monitorOnly && (
+        <p className="w-full text-[11px] leading-snug text-muted-foreground">{MONITOR_ONLY_NOTE}</p>
+      )}
+    </div>
+  )
+}
+
+const defaultPortFor = (type: string, useTls: boolean): string => {
+  if (type === GENERIC_TYPE) return useTls ? "443" : "80"
+  return useTls ? "8729" : "8728"
+}
 
 const SERVICE_CHIPS: { key: keyof NonNullable<RouterProbeDetails["services"]>; label: string }[] = [
   { key: "hotspot", label: "Hotspot" },
@@ -149,6 +222,7 @@ interface RouterFormState {
   type: string
   location: string
   is_active: boolean
+  use_tls: boolean
 }
 
 const emptyForm = (): RouterFormState => ({
@@ -161,6 +235,7 @@ const emptyForm = (): RouterFormState => ({
   type: "mikrotik_routeros",
   location: "",
   is_active: true,
+  use_tls: false,
 })
 
 interface WizardFormState {
@@ -253,7 +328,7 @@ export function RoutersPage() {
     const e: FormErrors = {}
     if (!form.name.trim()) e.name = "Router name is required"
     if (!form.ip_address.trim()) e.ip_address = "IP address or hostname is required"
-    if (!form.username.trim()) e.username = "Username is required"
+    if (form.type !== GENERIC_TYPE && !form.username.trim()) e.username = "Username is required"
     if (!Number.isInteger(form.api_port) || form.api_port < 1 || form.api_port > 65535) {
       e.api_port = "Port must be between 1 and 65535"
     }
@@ -268,8 +343,9 @@ export function RoutersPage() {
     username: form.username.trim(),
     type: form.type,
     location: form.location.trim() || undefined,
-    secret: form.secret.trim() || undefined,
+    secret: form.type === GENERIC_TYPE ? undefined : form.secret.trim() || undefined,
     is_active: form.is_active,
+    use_tls: form.use_tls,
     ...(form.password ? { password: form.password } : {}),
   })
 
@@ -439,9 +515,16 @@ export function RoutersPage() {
         const details = result.details
         setWizardForm((prev) => {
           const next = { ...prev }
-          if (!prev.name.trim() && details.identity) next.name = details.identity
+          if (!prev.name.trim()) {
+            if (prev.type === GENERIC_TYPE) {
+              if (details.title) next.name = details.title
+            } else if (details.identity) {
+              next.name = details.identity
+            }
+          }
           if (!prev.port.trim() && details.port) next.port = String(details.port)
           if (typeof details.use_tls === "boolean") next.use_tls = details.use_tls
+          else if (typeof details.tls === "boolean") next.use_tls = details.tls
           return next
         })
       }
@@ -461,13 +544,22 @@ export function RoutersPage() {
       const payload: RouterCreate = {
         name: wizardForm.name.trim(),
         ip_address: (details?.host ?? wizardForm.host).trim(),
-        api_port: details?.port ?? parsedPort ?? (wizardForm.use_tls ? 8729 : 8728),
+        api_port:
+          details?.port ??
+          parsedPort ??
+          (wizardForm.type === GENERIC_TYPE
+            ? wizardForm.use_tls
+              ? 443
+              : 80
+            : wizardForm.use_tls
+              ? 8729
+              : 8728),
         username: wizardForm.username.trim(),
         password: wizardForm.password,
         type: wizardForm.type,
         location: wizardForm.location.trim() || undefined,
         is_active: wizardForm.is_active,
-        use_tls: details?.use_tls ?? wizardForm.use_tls,
+        use_tls: details?.use_tls ?? details?.tls ?? wizardForm.use_tls,
       }
       const created = await createRouter(payload)
       let testResult = null
@@ -490,7 +582,11 @@ export function RoutersPage() {
       } else {
         toast("warning", "Router saved", testError ?? "Saved, but the connection could not be verified")
       }
-      openPrepare(created)
+      if (isMonitorOnly(created)) {
+        toast("info", "Monitor only", MONITOR_ONLY_NOTE)
+      } else {
+        openPrepare(created)
+      }
     },
     onError: (err: any) =>
       toast("error", err?.response?.data?.detail || "Failed to create router"),
@@ -512,7 +608,16 @@ export function RoutersPage() {
   const openCloneWizard = (router: Router) => {
     setWizardForm({
       host: router.ip_address,
-      port: String(router.api_port ?? (router.use_tls ? 8729 : 8728)),
+      port: String(
+        router.api_port ??
+          (router.type === GENERIC_TYPE
+            ? router.use_tls
+              ? 443
+              : 80
+            : router.use_tls
+              ? 8729
+              : 8728),
+      ),
       use_tls: router.use_tls ?? router.api_port === 8729,
       username: router.username,
       password: "",
@@ -539,11 +644,41 @@ export function RoutersPage() {
     if (probe.status !== "idle") setProbe({ status: "idle" })
   }
 
+  const changeWizardType = (type: string) => {
+    setWizardForm((prev) => {
+      const wasDefault =
+        !prev.port.trim() || prev.port.trim() === defaultPortFor(prev.type, prev.use_tls)
+      return {
+        ...prev,
+        type,
+        port: wasDefault ? defaultPortFor(type, prev.use_tls) : prev.port,
+      }
+    })
+    setWizardErrors({})
+    if (probe.status !== "idle") setProbe({ status: "idle" })
+  }
+
+  const toggleWizardTls = (checked: boolean) => {
+    setWizardForm((prev) => {
+      const wasDefault =
+        !prev.port.trim() || prev.port.trim() === defaultPortFor(prev.type, prev.use_tls)
+      return {
+        ...prev,
+        use_tls: checked,
+        port: wasDefault ? defaultPortFor(prev.type, checked) : prev.port,
+      }
+    })
+    setWizardErrors({})
+    if (probe.status !== "idle") setProbe({ status: "idle" })
+  }
+
   const validateConnectStep = (): boolean => {
     const e: WizardErrors = {}
     if (!wizardForm.host.trim()) e.host = "Host or IP address is required"
-    if (!wizardForm.username.trim()) e.username = "Username is required"
-    if (!wizardForm.password) e.password = "Password is required to test the connection"
+    if (wizardForm.type !== GENERIC_TYPE) {
+      if (!wizardForm.username.trim()) e.username = "Username is required"
+      if (!wizardForm.password) e.password = "Password is required to test the connection"
+    }
     if (!isValidPort(wizardForm.port)) e.port = "Port must be between 1 and 65535"
     setWizardErrors(e)
     return Object.keys(e).length === 0
@@ -577,6 +712,24 @@ export function RoutersPage() {
       type: router.type,
       location: router.location ?? "",
       is_active: router.is_active,
+      use_tls: router.use_tls ?? (router.api_port === 8729 || router.api_port === 443),
+    })
+    setErrors({})
+  }
+
+  const changeFormType = (type: string) => {
+    setForm((prev) => {
+      const wasDefault =
+        prev.api_port === 8728 ||
+        prev.api_port === 8729 ||
+        prev.api_port === 80 ||
+        prev.api_port === 443
+      return {
+        ...prev,
+        type,
+        api_port: wasDefault ? (type === GENERIC_TYPE ? 80 : 8728) : prev.api_port,
+        use_tls: wasDefault ? false : prev.use_tls,
+      }
     })
     setErrors({})
   }
@@ -594,15 +747,27 @@ export function RoutersPage() {
     (router) => router.ip_address.trim().toLowerCase() === wizardForm.host.trim().toLowerCase(),
   )
 
+  const prepareMonitorOnly = prepareRouter ? isMonitorOnly(prepareRouter) : false
+
   const probeDetails = probe.result?.details
   const probeServices = probeDetails?.services
+  const wizardIsGeneric = wizardForm.type === GENERIC_TYPE
 
   const columns: Column<Router>[] = [
     {
       key: "name",
       header: "Name",
       sortable: true,
-      cell: (r) => <span className="font-medium">{r.name}</span>,
+      cell: (r) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium">{r.name}</span>
+          {isMonitorOnly(r) && (
+            <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              Monitor only
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       key: "ip_address",
@@ -625,6 +790,12 @@ export function RoutersPage() {
       cell: (r) => <span className="text-sm">{routerTypeLabel(r.type)}</span>,
     },
     {
+      key: "capabilities",
+      header: "Capabilities",
+      hideOnMobile: true,
+      cell: (r) => <CapabilityBadges router={r} />,
+    },
+    {
       key: "location",
       header: "Location",
       sortable: true,
@@ -643,15 +814,22 @@ export function RoutersPage() {
       header: "",
       cell: (r) => (
         <div className="flex gap-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            title="Prepare for BillMax"
-            aria-label={`Prepare ${r.name} for BillMax`}
-            onClick={() => openPrepare(r)}
-          >
-            <Wand2 className="h-4 w-4" />
-          </Button>
+          <span title={isMonitorOnly(r) ? MONITOR_ONLY_NOTE : "Prepare for BillMax"} className="inline-flex">
+            <Button
+              variant="ghost"
+              size="icon"
+              title={isMonitorOnly(r) ? "Monitor only" : "Prepare for BillMax"}
+              aria-label={
+                isMonitorOnly(r)
+                  ? `${r.name} is monitored only`
+                  : `Prepare ${r.name} for BillMax`
+              }
+              disabled={isMonitorOnly(r)}
+              onClick={() => openPrepare(r)}
+            >
+              <Wand2 className={cn("h-4 w-4", isMonitorOnly(r) && "opacity-40")} />
+            </Button>
+          </span>
           <Button
             variant="ghost"
             size="icon"
@@ -692,6 +870,8 @@ export function RoutersPage() {
     },
   ]
 
+  const formIsGeneric = form.type === GENERIC_TYPE
+
   const formContent = (
     <>
       <FormField label="Name" error={errors.name} required>
@@ -711,7 +891,7 @@ export function RoutersPage() {
             />
           </FormField>
         </div>
-        <FormField label="API Port" error={errors.api_port} required>
+        <FormField label={formIsGeneric ? "Port" : "API Port"} error={errors.api_port} required>
           <Input
             type="number"
             value={form.api_port}
@@ -721,15 +901,38 @@ export function RoutersPage() {
           />
         </FormField>
       </div>
+      <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-input p-2.5 text-sm">
+        <input
+          type="checkbox"
+          className="h-4 w-4 accent-primary"
+          checked={form.use_tls}
+          onChange={(e) => {
+            const checked = e.target.checked
+            setForm((prev) => {
+              const wasDefault =
+                prev.api_port === 80 ||
+                prev.api_port === 443 ||
+                prev.api_port === 8728 ||
+                prev.api_port === 8729
+              const defaultPort = prev.type === GENERIC_TYPE
+                ? checked ? 443 : 80
+                : checked ? 8729 : 8728
+              return { ...prev, use_tls: checked, api_port: wasDefault ? defaultPort : prev.api_port }
+            })
+          }}
+        />
+        <span className="flex-1">{formIsGeneric ? "Use HTTPS/TLS" : "Use API-SSL (TLS)"}</span>
+        <span className="text-xs text-muted-foreground">{formIsGeneric ? "port 443" : "port 8729"}</span>
+      </label>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <FormField label="Username" error={errors.username} required>
+        <FormField label={formIsGeneric ? "Username (optional)" : "Username"} error={errors.username} required={!formIsGeneric}>
           <Input
             value={form.username}
             onChange={(e) => { setForm({ ...form, username: e.target.value }); setErrors({ ...errors, username: undefined }) }}
             autoComplete="off"
           />
         </FormField>
-        <FormField label="Password">
+        <FormField label={formIsGeneric ? "Password (optional)" : "Password"}>
           <Input
             type="password"
             value={form.password}
@@ -744,7 +947,7 @@ export function RoutersPage() {
           <Select
             options={ROUTER_TYPES}
             value={form.type}
-            onChange={(e) => setForm({ ...form, type: e.target.value })}
+            onChange={(e) => changeFormType(e.target.value)}
           />
         </FormField>
         <FormField label="Status" required>
@@ -755,7 +958,7 @@ export function RoutersPage() {
           />
         </FormField>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className={cn("grid grid-cols-1 gap-4", formIsGeneric ? "" : "sm:grid-cols-2")}>
         <FormField label="Location">
           <Input
             value={form.location}
@@ -763,14 +966,19 @@ export function RoutersPage() {
             placeholder="e.g. Westlands POP"
           />
         </FormField>
-        <FormField label="API Secret">
-          <Input
-            value={form.secret}
-            onChange={(e) => setForm({ ...form, secret: e.target.value })}
-            placeholder="Optional"
-          />
-        </FormField>
+        {!formIsGeneric && (
+          <FormField label="API Secret">
+            <Input
+              value={form.secret}
+              onChange={(e) => setForm({ ...form, secret: e.target.value })}
+              placeholder="Optional"
+            />
+          </FormField>
+        )}
       </div>
+      {formIsGeneric && (
+        <p className="text-xs text-muted-foreground">{MONITOR_ONLY_NOTE}</p>
+      )}
     </>
   )
 
@@ -887,13 +1095,14 @@ export function RoutersPage() {
           <div className="space-y-1">
             <h3 className="text-base font-semibold text-foreground">No routers yet</h3>
             <p className="mx-auto max-w-sm text-sm text-muted-foreground">
-              Add your first router so BillMax can provision subscribers and track its health.
+              Add your first router so BillMax can provision subscribers and track its health. Generic devices
+              such as a GPON/EPON ONT web UI can be added as monitor-only.
             </p>
           </div>
           <ul className="mx-auto max-w-md space-y-1.5 text-left text-sm text-muted-foreground">
             <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" /> The router&apos;s host or IP address</li>
-            <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" /> A limited API username and password</li>
-            <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" /> An API port reachable from BillMax (8728, or 8729 for TLS)</li>
+            <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" /> Credentials (MikroTik API user, or optional for generic devices)</li>
+            <li className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" /> A reachable API or web port (8728/8729 for MikroTik, 80/443 for generic)</li>
           </ul>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button onClick={openCreateWizard}><Plus className="mr-2 h-4 w-4" /> Add router</Button>
@@ -940,6 +1149,14 @@ export function RoutersPage() {
 
           {wizardStep === 1 && (
             <div className="space-y-4">
+              <FormField label="Device type" required>
+                <Select
+                  options={ROUTER_TYPES}
+                  value={wizardForm.type}
+                  onChange={(e) => changeWizardType(e.target.value)}
+                />
+              </FormField>
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="sm:col-span-2">
                   <FormField label="Host / IP address" error={wizardErrors.host} required>
@@ -951,7 +1168,7 @@ export function RoutersPage() {
                     />
                   </FormField>
                 </div>
-                <FormField label="API port" error={wizardErrors.port}>
+                <FormField label={wizardIsGeneric ? "Port" : "API port"} error={wizardErrors.port}>
                   <Input
                     type="number"
                     min={1}
@@ -959,7 +1176,11 @@ export function RoutersPage() {
                     value={wizardForm.port}
                     onChange={(e) => updateConnect({ port: e.target.value })}
                   />
-                  <p className="text-[11px] text-muted-foreground">Leave blank to auto-try 8728 / 8729.</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {wizardIsGeneric
+                      ? "80 for HTTP, 443 for HTTPS."
+                      : "Leave blank to auto-try 8728 / 8729."}
+                  </p>
                 </FormField>
               </div>
 
@@ -968,26 +1189,44 @@ export function RoutersPage() {
                   type="checkbox"
                   className="h-4 w-4 accent-primary"
                   checked={wizardForm.use_tls}
-                  onChange={(e) => updateConnect({ use_tls: e.target.checked })}
+                  onChange={(e) => toggleWizardTls(e.target.checked)}
                 />
-                <span className="flex-1">Use API-SSL (TLS)</span>
-                <span className="text-xs text-muted-foreground">port 8729</span>
+                <span className="flex-1">
+                  {wizardIsGeneric ? "Use HTTPS/TLS" : "Use API-SSL (TLS)"}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {wizardIsGeneric ? "port 443" : "port 8729"}
+                </span>
               </label>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <FormField label="Username" error={wizardErrors.username} required>
+                <FormField
+                  label={wizardIsGeneric ? "Username (optional)" : "Username"}
+                  error={wizardErrors.username}
+                  required={!wizardIsGeneric}
+                >
                   <Input
                     value={wizardForm.username}
                     onChange={(e) => updateConnect({ username: e.target.value })}
                     autoComplete="off"
                   />
                 </FormField>
-                <FormField label="Password" error={wizardErrors.password} required>
+                <FormField
+                  label={wizardIsGeneric ? "Password (optional)" : "Password"}
+                  error={wizardErrors.password}
+                  required={!wizardIsGeneric}
+                >
                   <Input
                     type="password"
                     value={wizardForm.password}
                     onChange={(e) => updateConnect({ password: e.target.value })}
-                    placeholder={cloneSource ? "Required to test the clone" : "API user password"}
+                    placeholder={
+                      wizardIsGeneric
+                        ? "Optional credentials"
+                        : cloneSource
+                          ? "Required to test the clone"
+                          : "API user password"
+                    }
                     autoComplete="new-password"
                   />
                 </FormField>
@@ -1007,45 +1246,81 @@ export function RoutersPage() {
               </Button>
 
               {probe.status === "success" && probe.result?.success && (
-                <div className="space-y-2 rounded-lg border border-success/30 bg-success/5 p-3">
-                  <div className="flex items-center gap-2 text-sm font-medium text-success">
-                    <CheckCircle2 className="h-4 w-4" /> Connection successful
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
-                    <div>
-                      <p className="text-muted-foreground">Identity</p>
-                      <p className="truncate font-medium">{probeDetails?.identity || "—"}</p>
+                wizardIsGeneric ? (
+                  <div className="space-y-2 rounded-lg border border-success/30 bg-success/5 p-3">
+                    <div className="flex items-center gap-2 text-sm font-medium text-success">
+                      <CheckCircle2 className="h-4 w-4" />
+                      {probeDetails?.reachable === false ? "Not reachable" : "Device reachable"}
                     </div>
-                    <div>
-                      <p className="text-muted-foreground">Version</p>
-                      <p className="truncate font-medium">{probeDetails?.version || "—"}</p>
+                    <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+                      <div>
+                        <p className="text-muted-foreground">HTTP status</p>
+                        <p className="truncate font-medium">{probeDetails?.http_status ?? "—"}</p>
+                      </div>
+                      <div>
+                        <p className="text-muted-foreground">Page title</p>
+                        <p className="truncate font-medium">{probeDetails?.title || "—"}</p>
+                      </div>
+                      <div>
+                        <p className="text-muted-foreground">Server</p>
+                        <p className="truncate font-medium">{probeDetails?.server || "—"}</p>
+                      </div>
+                      <div>
+                        <p className="text-muted-foreground">Latency</p>
+                        <p className="truncate font-medium">
+                          {typeof probeDetails?.latency_ms === "number" ? `${probeDetails.latency_ms} ms` : "—"}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-muted-foreground">Security</p>
+                        <p className="truncate font-medium">
+                          {(probeDetails?.tls ?? wizardForm.use_tls) ? "HTTPS (TLS)" : "HTTP"}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-muted-foreground">Board</p>
-                      <p className="truncate font-medium">{probeDetails?.board_name || "—"}</p>
+                    <p className="text-xs text-muted-foreground">{probe.result.message}</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2 rounded-lg border border-success/30 bg-success/5 p-3">
+                    <div className="flex items-center gap-2 text-sm font-medium text-success">
+                      <CheckCircle2 className="h-4 w-4" /> Connection successful
                     </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
+                      <div>
+                        <p className="text-muted-foreground">Identity</p>
+                        <p className="truncate font-medium">{probeDetails?.identity || "—"}</p>
+                      </div>
+                      <div>
+                        <p className="text-muted-foreground">Version</p>
+                        <p className="truncate font-medium">{probeDetails?.version || "—"}</p>
+                      </div>
+                      <div>
+                        <p className="text-muted-foreground">Board</p>
+                        <p className="truncate font-medium">{probeDetails?.board_name || "—"}</p>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SERVICE_CHIPS.map((service) => {
+                        const enabled = Boolean(probeServices?.[service.key])
+                        return (
+                          <span
+                            key={service.key}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                              enabled
+                                ? "bg-success/10 text-success"
+                                : "bg-muted text-muted-foreground",
+                            )}
+                          >
+                            <span className={cn("h-1.5 w-1.5 rounded-full", enabled ? "bg-success" : "bg-muted-foreground/40")} />
+                            {service.label}
+                          </span>
+                        )
+                      })}
+                    </div>
+                    <p className="text-xs text-muted-foreground">{probe.result.message}</p>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {SERVICE_CHIPS.map((service) => {
-                      const enabled = Boolean(probeServices?.[service.key])
-                      return (
-                        <span
-                          key={service.key}
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
-                            enabled
-                              ? "bg-success/10 text-success"
-                              : "bg-muted text-muted-foreground",
-                          )}
-                        >
-                          <span className={cn("h-1.5 w-1.5 rounded-full", enabled ? "bg-success" : "bg-muted-foreground/40")} />
-                          {service.label}
-                        </span>
-                      )
-                    })}
-                  </div>
-                  <p className="text-xs text-muted-foreground">{probe.result.message}</p>
-                </div>
+                )
               )}
 
               {probe.status === "error" && (
@@ -1075,7 +1350,9 @@ export function RoutersPage() {
 
               {probe.status !== "success" && (
                 <p className="text-xs text-muted-foreground">
-                  Run a successful test to continue. The test checks the API port, credentials and detected services.
+                  {wizardIsGeneric
+                    ? "Run a successful test to continue. The test checks the web endpoint and reports the HTTP status, title, server and latency."
+                    : "Run a successful test to continue. The test checks the API port, credentials and detected services."}
                 </p>
               )}
             </div>
@@ -1096,7 +1373,7 @@ export function RoutersPage() {
                   <Select
                     options={ROUTER_TYPES}
                     value={wizardForm.type}
-                    onChange={(e) => setWizardForm({ ...wizardForm, type: e.target.value })}
+                    onChange={(e) => changeWizardType(e.target.value)}
                   />
                 </FormField>
                 <FormField label="Location / area">
@@ -1117,9 +1394,15 @@ export function RoutersPage() {
                 />
                 <span className="flex-1">
                   Active
-                  <span className="ml-1 text-xs text-muted-foreground">available for provisioning</span>
+                  <span className="ml-1 text-xs text-muted-foreground">
+                    {wizardIsGeneric ? "monitored for health" : "available for provisioning"}
+                  </span>
                 </span>
               </label>
+
+              {wizardIsGeneric && (
+                <p className="text-xs text-muted-foreground">{MONITOR_ONLY_NOTE}</p>
+              )}
 
               {duplicateIp && (
                 <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-3 text-xs text-warning">
@@ -1147,7 +1430,11 @@ export function RoutersPage() {
                   </div>
                   <div>
                     <dt className="text-xs text-muted-foreground">Security</dt>
-                    <dd>{probeDetails?.use_tls ?? wizardForm.use_tls ? "API-SSL (TLS)" : "Plain API"}</dd>
+                    <dd>
+                      {wizardIsGeneric
+                        ? ((probeDetails?.tls ?? wizardForm.use_tls) ? "HTTPS (TLS)" : "HTTP")
+                        : ((probeDetails?.use_tls ?? wizardForm.use_tls) ? "API-SSL (TLS)" : "Plain API")}
+                    </dd>
                   </div>
                   <div>
                     <dt className="text-xs text-muted-foreground">Username</dt>
@@ -1168,19 +1455,35 @@ export function RoutersPage() {
                   <div>
                     <dt className="text-xs text-muted-foreground">Detected</dt>
                     <dd className="truncate">
-                      {probeDetails?.identity || "RouterOS"}
-                      {probeDetails?.version ? ` · ${probeDetails.version}` : ""}
+                      {wizardIsGeneric ? (
+                        probeDetails?.title || probeDetails?.server || "HTTP device"
+                      ) : (
+                        <>
+                          {probeDetails?.identity || "RouterOS"}
+                          {probeDetails?.version ? ` · ${probeDetails.version}` : ""}
+                        </>
+                      )}
                     </dd>
                   </div>
                 </dl>
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {SERVICE_CHIPS.filter((service) => Boolean(probeServices?.[service.key])).map((service) => (
-                    <span key={service.key} className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
-                      <CheckCircle2 className="h-3 w-3" /> {service.label}
-                    </span>
-                  ))}
-                </div>
+                {!wizardIsGeneric && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {SERVICE_CHIPS.filter((service) => Boolean(probeServices?.[service.key])).map((service) => (
+                      <span key={service.key} className="inline-flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
+                        <CheckCircle2 className="h-3 w-3" /> {service.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
+              {wizardIsGeneric && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium">
+                    Monitor only
+                  </span>
+                  <span>{MONITOR_ONLY_NOTE}</span>
+                </div>
+              )}
               <p className="text-xs text-muted-foreground">
                 Saving creates the router with the tested values, then immediately runs a connection test.
               </p>
@@ -1197,6 +1500,11 @@ export function RoutersPage() {
       >
         <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Edit Router — {editTarget?.name}</DialogTitle></DialogHeader>
+          {editTarget && (
+            <div className="rounded-lg border border-border bg-muted/30 p-2.5">
+              <CapabilityBadges router={editTarget} showNote />
+            </div>
+          )}
           <form onSubmit={(e) => { e.preventDefault(); if (validate()) updateMut.mutate() }} className="space-y-4">
             {formContent}
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2">
@@ -1235,42 +1543,53 @@ export function RoutersPage() {
           </DialogHeader>
 
           <div className="space-y-4">
-            <p className="text-xs text-muted-foreground">
-              Preview the router changes BillMax needs for the portal, RADIUS and provisioning, then apply only the
-              actions you select.
-            </p>
+            {prepareRouter && <CapabilityBadges router={prepareRouter} showNote />}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <FormField label="Portal host">
-                <Input
-                  value={prepPortalHost}
-                  onChange={(e) => setPrepPortalHost(e.target.value)}
-                  placeholder="https://portal.example.com"
-                />
-              </FormField>
-              <FormField label="BillMax server public IP">
-                <Input
-                  value={prepServerIp}
-                  onChange={(e) => setPrepServerIp(e.target.value)}
-                  placeholder="203.0.113.10"
-                />
-              </FormField>
-              <FormField label="RADIUS secret (optional)" className="sm:col-span-2">
-                <Input
-                  type="password"
-                  autoComplete="new-password"
-                  value={prepRadiusSecret}
-                  onChange={(e) => setPrepRadiusSecret(e.target.value)}
-                  placeholder="Shared secret"
-                />
-              </FormField>
-            </div>
+            {prepareMonitorOnly ? (
+              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
+                <p className="font-medium text-foreground">Provisioning unavailable</p>
+                <p className="text-xs">{MONITOR_ONLY_NOTE}</p>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Preview the router changes BillMax needs for the portal, RADIUS and provisioning, then apply only the
+                actions you select.
+              </p>
+            )}
+
+            {!prepareMonitorOnly && (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <FormField label="Portal host">
+                  <Input
+                    value={prepPortalHost}
+                    onChange={(e) => setPrepPortalHost(e.target.value)}
+                    placeholder="https://portal.example.com"
+                  />
+                </FormField>
+                <FormField label="BillMax server public IP">
+                  <Input
+                    value={prepServerIp}
+                    onChange={(e) => setPrepServerIp(e.target.value)}
+                    placeholder="203.0.113.10"
+                  />
+                </FormField>
+                <FormField label="RADIUS secret (optional)" className="sm:col-span-2">
+                  <Input
+                    type="password"
+                    autoComplete="new-password"
+                    value={prepRadiusSecret}
+                    onChange={(e) => setPrepRadiusSecret(e.target.value)}
+                    placeholder="Shared secret"
+                  />
+                </FormField>
+              </div>
+            )}
 
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
                 onClick={() => prepareRouter && previewMut.mutate(prepareRouter.id)}
-                disabled={previewMut.isPending}
+                disabled={previewMut.isPending || prepareMonitorOnly}
               >
                 {previewMut.isPending ? (
                   <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Previewing…</>

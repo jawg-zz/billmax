@@ -10,6 +10,10 @@ from app.models.router import Router
 from app.models.user import User
 from app.provisioning.routeros import MikroTikBackend
 from app.schemas.router import (
+    RouterBootstrapApplyRequest,
+    RouterBootstrapPreview,
+    RouterBootstrapResult,
+    RouterBootstrapRollbackResult,
     RouterCreate,
     RouterProbeRequest,
     RouterProbeResponse,
@@ -18,6 +22,7 @@ from app.schemas.router import (
     RouterUpdate,
 )
 from app.services.audit_service import log_audit
+from app.services import router_bootstrap as bootstrap_service
 from app.services.router_health import record_router_health
 from app.utils.security import decrypt_secret, encrypt_secret
 
@@ -321,6 +326,124 @@ async def delete_router(
     )
     await db.delete(router_obj)
     await db.commit()
+
+
+async def _bootstrap_router(
+    router_id: uuid.UUID, db: AsyncSession, user: User
+) -> Router:
+    result = await db.execute(
+        select(Router).where(
+            Router.id == router_id,
+            Router.organization_id == user.organization_id,
+        )
+    )
+    router_obj = result.scalar_one_or_none()
+    if not router_obj:
+        raise HTTPException(status_code=404, detail="Router not found")
+    return router_obj
+
+
+def _bootstrap_warnings(actions: list[dict], radius_secret: str | None) -> list[str]:
+    warnings = [
+        f"{action['id']}: {action.get('hint')}"
+        for action in actions
+        if action.get("blocked") and action.get("hint")
+    ]
+    if not radius_secret:
+        warnings.append(
+            "RADIUS is optional; provide radius_secret to register this "
+            "router as a RADIUS client."
+        )
+    return warnings
+
+
+@router.get(
+    "/{router_id}/bootstrap/preview",
+    response_model=RouterBootstrapPreview,
+)
+async def preview_router_bootstrap(
+    router_id: uuid.UUID,
+    portal_host: str | None = Query(None),
+    server_ip: str | None = Query(None),
+    radius_secret: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(AdminOnly),
+):
+    router_obj = await _bootstrap_router(router_id, db, user)
+    actions = await bootstrap_service.build_preview(
+        router_obj,
+        portal_host=portal_host,
+        server_ip=server_ip,
+        radius_secret=radius_secret,
+    )
+    return RouterBootstrapPreview(
+        router_id=router_obj.id,
+        actions=actions,
+        warnings=_bootstrap_warnings(actions, radius_secret),
+    )
+
+
+@router.post(
+    "/{router_id}/bootstrap/apply",
+    response_model=RouterBootstrapResult,
+)
+async def apply_router_bootstrap(
+    router_id: uuid.UUID,
+    data: RouterBootstrapApplyRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(AdminOnly),
+):
+    router_obj = await _bootstrap_router(router_id, db, user)
+    actions = await bootstrap_service.build_preview(
+        router_obj,
+        portal_host=data.portal_host,
+        server_ip=data.server_ip,
+        radius_secret=data.radius_secret,
+    )
+    if data.actions is None:
+        selected = [action for action in actions if not action.get("blocked")]
+    else:
+        wanted = set(data.actions)
+        selected = [action for action in actions if action.get("id") in wanted]
+
+    result = await bootstrap_service.apply_bootstrap(db, router_obj, selected)
+    await log_audit(
+        db,
+        organization_id=user.organization_id,
+        user_id=user.id,
+        action="bootstrap",
+        resource_type="router",
+        resource_id=str(router_obj.id),
+        new_values={
+            "applied": result.get("applied"),
+            "skipped": result.get("skipped"),
+            "errors": result.get("errors"),
+        },
+    )
+    return RouterBootstrapResult(**result)
+
+
+@router.post(
+    "/{router_id}/bootstrap/rollback",
+    response_model=RouterBootstrapRollbackResult,
+)
+async def rollback_router_bootstrap(
+    router_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(AdminOnly),
+):
+    router_obj = await _bootstrap_router(router_id, db, user)
+    result = await bootstrap_service.rollback_bootstrap(db, router_obj)
+    await log_audit(
+        db,
+        organization_id=user.organization_id,
+        user_id=user.id,
+        action="bootstrap_rollback",
+        resource_type="router",
+        resource_id=str(router_obj.id),
+        new_values={"removed": result.get("removed")},
+    )
+    return RouterBootstrapRollbackResult(**result)
 
 
 @router.post("/{router_id}/test-connection", response_model=RouterTestConnectionResponse)

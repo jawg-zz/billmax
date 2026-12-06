@@ -23,6 +23,16 @@ def _unverified_ssl_context() -> ssl.SSLContext:
     return context
 
 
+def _table_base(path: str) -> str:
+    """Normalise a RouterOS table path by removing an operation suffix."""
+    base = (path or "").strip().rstrip("/")
+    for suffix in ("/print", "/add", "/remove", "/set"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)]
+            break
+    return base.rstrip("/")
+
+
 class MikroTikBackend(ProvisioningBackend):
     name = "routeros"
 
@@ -334,6 +344,68 @@ class MikroTikBackend(ProvisioningBackend):
             return {"success": True, "summary": summary}
         except Exception as e:
             return {"success": False, "error": str(e), "summary": {}}
+        finally:
+            if api:
+                await asyncio.to_thread(api.close)
+
+    async def list_entries(self, path: str) -> list[dict]:
+        """Return every row in a RouterOS table. Never raises."""
+        api = None
+        base = _table_base(path)
+        if not base:
+            return []
+        try:
+            api = await asyncio.to_thread(self._get_connection)
+            rows = await asyncio.to_thread(
+                lambda: list(api(f"{base}/print"))
+            )
+            return [dict(row) for row in rows]
+        except Exception:
+            return []
+        finally:
+            if api:
+                await asyncio.to_thread(api.close)
+
+    async def add_entry(self, path: str, **attrs) -> dict:
+        """Add a row to a RouterOS table. Never raises."""
+        api = None
+        base = _table_base(path)
+        if not base:
+            return {"success": False, "error": "A table path is required"}
+        try:
+            api = await asyncio.to_thread(self._get_connection)
+            added = await asyncio.to_thread(
+                lambda: list(api(f"{base}/add", **attrs))
+            )
+            row = added[0] if added else {}
+            return {
+                "success": True,
+                "id": row.get(".id"),
+                "entry": row,
+            }
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+        finally:
+            if api:
+                await asyncio.to_thread(api.close)
+
+    async def remove_entry(self, path: str, entry_id: str) -> dict:
+        """Remove a single RouterOS table row by its ``.id``. Never raises."""
+        api = None
+        base = _table_base(path)
+        if not base or not entry_id:
+            return {
+                "success": False,
+                "error": "A table path and entry id are required",
+            }
+        try:
+            api = await asyncio.to_thread(self._get_connection)
+            await asyncio.to_thread(
+                lambda: list(api(f"{base}/remove", **{".id": entry_id}))
+            )
+            return {"success": True, "id": entry_id}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
         finally:
             if api:
                 await asyncio.to_thread(api.close)

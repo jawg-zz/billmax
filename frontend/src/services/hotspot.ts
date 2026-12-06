@@ -73,3 +73,92 @@ export async function revokeVoucher(id: string) {
   const res = await api.post(`/hotspot/vouchers/${id}/revoke`)
   return res.data as HotspotVoucher
 }
+
+// ---------------------------------------------------------------------------
+// Public buy / redeem flow
+// ---------------------------------------------------------------------------
+
+export interface HotspotPlan {
+  id: string
+  name: string
+  description: string | null
+  price: number
+  data_limit_mb: number | null
+  time_limit_minutes: number | null
+  prefix: string | null
+}
+
+export interface HotspotPlansResponse {
+  currency: string
+  plans: HotspotPlan[]
+}
+
+export interface PurchaseHotspotInput {
+  phone: string
+  organization_id?: string
+  plan_id?: string
+  plan_name?: string
+  price?: number
+  data_limit_mb?: number | null
+  time_limit_minutes?: number | null
+}
+
+export interface HotspotPurchaseResponse {
+  success: boolean
+  status: string
+  checkout_request_id: string | null
+  payment_reference: string
+  amount: number
+  plan_name: string
+  message?: string
+}
+
+export interface HotspotPurchaseStatusResponse {
+  status: string
+  code: string | null
+  voucher: HotspotVoucher | null
+  checkout_request_id?: string | null
+  payment_reference?: string | null
+  sms_sent?: boolean
+  message?: string
+}
+
+export interface SendVoucherSmsResponse {
+  success?: boolean
+  sent?: boolean
+  sms_sent?: boolean
+  message?: string
+  detail?: string
+}
+
+export async function listHotspotPlans(organizationId?: string) {
+  const res = await api.get("/hotspot/plans", {
+    params: organizationId ? { organization_id: organizationId } : undefined,
+  })
+  return res.data as HotspotPlansResponse
+}
+
+export async function purchaseHotspot(data: PurchaseHotspotInput) {
+  const res = await api.post("/hotspot/purchase", data)
+  return res.data as HotspotPurchaseResponse
+}
+
+export async function getHotspotPurchaseStatus(checkoutRequestId: string) {
+  const res = await api.get(`/hotspot/purchase/${checkoutRequestId}`)
+  return res.data as HotspotPurchaseStatusResponse
+}
+
+export async function getHotspotVoucherStatus(code: string) {
+  const res = await api.get("/hotspot/status", { params: { code } })
+  return res.data as HotspotVoucher
+}
+
+export async function redeemHotspotVoucher(code: string) {
+  const res = await api.post("/hotspot/redeem", { code })
+  return res.data as HotspotVoucher
+}
+
+export async function sendVoucherSms(id: string, phone?: string) {
+  const res = await api.post(`/hotspot/vouchers/${id}/send-sms`, phone ? { phone } : {})
+  return res.data as SendVoucherSmsResponse
+}

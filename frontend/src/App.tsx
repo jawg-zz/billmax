@@ -23,6 +23,8 @@ import { UsagePage } from "@/pages/UsagePage"
 import { InventoryPage } from "@/pages/inventory/InventoryPage"
 import { HotspotVouchersPage } from "@/pages/hotspot/HotspotVouchersPage"
 import { SettingsPage } from "@/pages/settings/SettingsPage"
+import { RoutersPage } from "@/pages/network/RoutersPage"
+import { IpamPage } from "@/pages/network/IpamPage"
 import { PortalLoginPage } from "@/pages/portal/PortalLoginPage"
 import { PortalRegisterPage } from "@/pages/portal/PortalRegisterPage"
 import { PortalDashboardPage } from "@/pages/portal/PortalDashboardPage"
@@ -82,6 +84,8 @@ function AppRoutes() {
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/usage" element={<UsagePage />} />
         <Route path="/inventory" element={<InventoryPage />} />
+        <Route path="/network/routers" element={<RoutersPage />} />
+        <Route path="/network/ipam" element={<IpamPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="/portal/login" element={<PortalLoginPage />} />

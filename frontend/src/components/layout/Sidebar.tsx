@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils"
 import {
   LayoutDashboard, Users, Radio, Receipt,
   Wifi, Phone, Ticket, Shield, BarChart3, Activity, Package,
-  Menu, X, Settings,
+  Menu, X, Settings, Router, Network,
 } from "lucide-react"
 
 const navSections = [
@@ -36,6 +36,13 @@ const navSections = [
     label: "Support",
     items: [
       { to: "/tickets", label: "Tickets", icon: Ticket, roles: ["admin", "support"] },
+    ],
+  },
+  {
+    label: "Network",
+    items: [
+      { to: "/network/routers", label: "Routers", icon: Router, roles: ["admin", "billing", "tech"] },
+      { to: "/network/ipam", label: "IP Management", icon: Network, roles: ["admin", "billing", "tech"] },
     ],
   },
   {

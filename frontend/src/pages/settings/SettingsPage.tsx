@@ -133,6 +133,8 @@ export function SettingsPage() {
       routeros_username: c.provisioning?.routeros_username ?? "",
       routeros_password: c.provisioning?.routeros_password ?? "",
       radius_db_url: c.provisioning?.radius_db_url ?? "",
+      auto_provision: c.provisioning?.auto_provision ?? false,
+      auto_sync_status: c.provisioning?.auto_sync_status ?? false,
     })
     setBillingForm({
       vat_rate: c.billing?.vat_rate ?? "16",
@@ -331,6 +333,8 @@ export function SettingsPage() {
         routeros_username: provisioningForm.routeros_username,
         routeros_password: provisioningForm.routeros_password,
         radius_db_url: provisioningForm.radius_db_url,
+        auto_provision: provisioningForm.auto_provision,
+        auto_sync_status: provisioningForm.auto_sync_status,
       },
     })
 

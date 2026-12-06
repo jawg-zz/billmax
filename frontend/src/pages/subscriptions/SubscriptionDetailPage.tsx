@@ -138,6 +138,10 @@ export function SubscriptionDetailPage() {
   const subInvoices = (invoices ?? []).filter((inv) => inv.subscription_id === id)
   const provisioningPending = provisionMut.isPending || suspendMut.isPending || restoreMut.isPending
   const customerName = customer ? `${customer.first_name} ${customer.last_name}` : "—"
+  const provisioningLogs: any[] = Array.isArray(provLogs) ? provLogs : []
+  const latestProvisioningLog = provisioningLogs
+    .slice()
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0]
 
   const tabs: TabItem[] = [
     { key: "overview", label: "Overview", icon: <LayoutDashboard className="h-4 w-4" /> },
@@ -215,14 +219,6 @@ export function SubscriptionDetailPage() {
             </CardHeader>
             <CardContent className="text-sm divide-y divide-border/60">
               <div className="flex justify-between py-2.5 first:pt-0">
-                <span className="text-muted-foreground">Provisioned</span>
-                <span className="font-medium">{sub.provisioned ? "Yes" : "No"}</span>
-              </div>
-              <div className="flex justify-between py-2.5">
-                <span className="text-muted-foreground">Username</span>
-                <span className="font-medium">{sub.provisioned_username || "—"}</span>
-              </div>
-              <div className="flex justify-between py-2.5">
                 <span className="text-muted-foreground">Auto Renew</span>
                 <span className="font-medium">{sub.auto_renew ? "Yes" : "No"}</span>
               </div>
@@ -230,6 +226,58 @@ export function SubscriptionDetailPage() {
                 <span className="text-muted-foreground">Start Date</span>
                 <span className="font-medium">{new Date(sub.created_at).toLocaleDateString()}</span>
               </div>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2">
+                <Wifi className="h-4 w-4 text-primary" />
+                Provisioning status
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Status</span>
+                <StatusBadge status={sub.provisioned ? "active" : "pending"} />
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">Network username</span>
+                <span className="truncate font-mono text-xs">{sub.provisioned_username || "—"}</span>
+              </div>
+              {latestProvisioningLog ? (
+                <div className="space-y-1 rounded-lg border bg-muted/30 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">Latest provisioning log</span>
+                    <StatusBadge status={String(latestProvisioningLog.status ?? "pending")} />
+                  </div>
+                  <p className="text-xs font-medium capitalize">
+                    {latestProvisioningLog.action ?? "Provision"}
+                    {latestProvisioningLog.backend ? ` · ${latestProvisioningLog.backend}` : ""}
+                  </p>
+                  {latestProvisioningLog.created_at && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {new Date(latestProvisioningLog.created_at).toLocaleString()}
+                    </p>
+                  )}
+                  {latestProvisioningLog.error && (
+                    <p className="text-[11px] text-destructive">{latestProvisioningLog.error}</p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No provisioning log yet.</p>
+              )}
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => provisionMut.mutate()}
+                disabled={provisioningPending || sub.provisioned}
+              >
+                {provisionMut.isPending ? (
+                  <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Provisioning…</>
+                ) : (
+                  <><Play className="mr-2 h-4 w-4" /> Provision now</>
+                )}
+              </Button>
             </CardContent>
           </Card>
           {sub.notes && (
@@ -330,7 +378,7 @@ export function SubscriptionDetailPage() {
                   ) : (
                     <Play className="h-4 w-4 mr-2" />
                   )}
-                  Provision
+                  Provision now
                 </Button>
                 <Button
                   variant="outline"

@@ -2,7 +2,9 @@ import { useState } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import {
   listRouters, createRouter, updateRouter, deleteRouter, testRouterConnection, probeRouter,
+  previewRouterBootstrap, applyRouterBootstrap, rollbackRouterBootstrap,
   type Router, type RouterCreate, type RouterProbeDetails, type RouterProbeResponse,
+  type RouterBootstrapPreview, type RouterBootstrapApplyResult, type BootstrapRisk,
 } from "@/services/routers"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { PageTransition } from "@/components/shared/PageTransition"
@@ -17,7 +19,7 @@ import { useToast } from "@/components/ui/Toaster"
 import { cn } from "@/lib/utils"
 import {
   Plus, Pencil, Trash2, Router as RouterIcon, PlugZap, Loader2, Copy, CheckCircle2,
-  AlertTriangle, ChevronDown, ChevronRight, ShieldCheck,
+  AlertTriangle, ChevronDown, ChevronRight, ShieldCheck, Wand2, Undo2, XCircle,
 } from "lucide-react"
 
 const ROUTER_TYPES = [
@@ -118,6 +120,25 @@ function HealthBadge({ router }: { router: Router }) {
   )
 }
 
+const RISK_STYLES: Record<BootstrapRisk, string> = {
+  low: "bg-success/10 text-success",
+  medium: "bg-warning/10 text-warning",
+  high: "bg-destructive/10 text-destructive",
+}
+
+function RiskBadge({ risk }: { risk: BootstrapRisk }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium capitalize",
+        RISK_STYLES[risk] ?? RISK_STYLES.low,
+      )}
+    >
+      {risk} risk
+    </span>
+  )
+}
+
 interface RouterFormState {
   name: string
   ip_address: string
@@ -212,6 +233,15 @@ export function RoutersPage() {
   const [probe, setProbe] = useState<ProbeState>({ status: "idle" })
   const [cloneSource, setCloneSource] = useState<string | null>(null)
 
+  const [prepareRouter, setPrepareRouter] = useState<Router | null>(null)
+  const [prepPortalHost, setPrepPortalHost] = useState("")
+  const [prepServerIp, setPrepServerIp] = useState("")
+  const [prepRadiusSecret, setPrepRadiusSecret] = useState("")
+  const [bootstrapPreview, setBootstrapPreview] = useState<RouterBootstrapPreview | null>(null)
+  const [selectedActions, setSelectedActions] = useState<Set<string>>(new Set())
+  const [applyResult, setApplyResult] = useState<RouterBootstrapApplyResult | null>(null)
+  const [confirmRollback, setConfirmRollback] = useState(false)
+
   const { data, isLoading } = useQuery({
     queryKey: ["routers"],
     queryFn: () => listRouters(),
@@ -291,6 +321,102 @@ export function RoutersPage() {
     },
   })
 
+  const openPrepare = (router: Router) => {
+    setPrepareRouter(router)
+    setPrepPortalHost(window.location.origin)
+    setPrepServerIp("")
+    setPrepRadiusSecret("")
+    setBootstrapPreview(null)
+    setSelectedActions(new Set())
+    setApplyResult(null)
+    setConfirmRollback(false)
+    previewMut.reset()
+  }
+
+  const closePrepare = () => {
+    setPrepareRouter(null)
+    setBootstrapPreview(null)
+    setSelectedActions(new Set())
+    setApplyResult(null)
+    setConfirmRollback(false)
+  }
+
+  const previewMut = useMutation({
+    mutationFn: (routerId: string) =>
+      previewRouterBootstrap(routerId, {
+        portal_host: prepPortalHost.trim() || undefined,
+        server_ip: prepServerIp.trim() || undefined,
+        radius_secret: prepRadiusSecret.trim() || undefined,
+      }),
+    onSuccess: (result) => {
+      setBootstrapPreview(result)
+      setApplyResult(null)
+      setConfirmRollback(false)
+      const next = new Set<string>()
+      ;(result.actions ?? []).forEach((action) => {
+        if (!action.blocked) next.add(action.id)
+      })
+      setSelectedActions(next)
+    },
+    onError: (err: any) =>
+      toast("error", "Could not preview changes", err?.response?.data?.detail || "Preview failed"),
+  })
+
+  const applyBootstrapMut = useMutation({
+    mutationFn: () =>
+      applyRouterBootstrap(prepareRouter!.id, {
+        portal_host: prepPortalHost.trim() || undefined,
+        server_ip: prepServerIp.trim() || undefined,
+        radius_secret: prepRadiusSecret.trim() || undefined,
+        actions: Array.from(selectedActions),
+      }),
+    onSuccess: (result) => {
+      setApplyResult(result)
+      invalidate()
+      const applied = result.applied?.length ?? 0
+      const errors = result.errors?.length ?? 0
+      if (result.success && errors === 0) {
+        toast("success", "Router prepared", `${applied} change${applied === 1 ? "" : "s"} applied`)
+      } else {
+        toast(
+          "warning",
+          "Preparation finished with issues",
+          `${applied} applied, ${errors} error${errors === 1 ? "" : "s"}`,
+        )
+      }
+    },
+    onError: (err: any) =>
+      toast("error", "Could not apply changes", err?.response?.data?.detail || "Apply failed"),
+  })
+
+  const rollbackBootstrapMut = useMutation({
+    mutationFn: () => rollbackRouterBootstrap(prepareRouter!.id),
+    onSuccess: (result) => {
+      setConfirmRollback(false)
+      setBootstrapPreview(null)
+      setApplyResult(null)
+      setSelectedActions(new Set())
+      invalidate()
+      const errors = result.errors?.length ?? 0
+      if (result.success === false || errors > 0) {
+        toast("warning", "Rollback finished with issues", `${errors} error${errors === 1 ? "" : "s"}`)
+      } else {
+        toast("success", "Changes reverted", "The changes BillMax made have been removed.")
+      }
+    },
+    onError: (err: any) =>
+      toast("error", "Could not roll back changes", err?.response?.data?.detail || "Rollback failed"),
+  })
+
+  const toggleAction = (id: string) => {
+    setSelectedActions((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   const probeMut = useMutation({
     mutationFn: () => {
       const parsedPort = wizardForm.port.trim() ? Number(wizardForm.port) : undefined
@@ -364,6 +490,7 @@ export function RoutersPage() {
       } else {
         toast("warning", "Router saved", testError ?? "Saved, but the connection could not be verified")
       }
+      openPrepare(created)
     },
     onError: (err: any) =>
       toast("error", err?.response?.data?.detail || "Failed to create router"),
@@ -516,6 +643,15 @@ export function RoutersPage() {
       header: "",
       cell: (r) => (
         <div className="flex gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Prepare for BillMax"
+            aria-label={`Prepare ${r.name} for BillMax`}
+            onClick={() => openPrepare(r)}
+          >
+            <Wand2 className="h-4 w-4" />
+          </Button>
           <Button
             variant="ghost"
             size="icon"
@@ -1088,6 +1224,261 @@ export function RoutersPage() {
             >
               Delete
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!prepareRouter} onOpenChange={(o) => { if (!o) closePrepare() }}>
+        <DialogContent className="sm:max-w-2xl max-h-[92vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Prepare for BillMax — {prepareRouter?.name}</DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <p className="text-xs text-muted-foreground">
+              Preview the router changes BillMax needs for the portal, RADIUS and provisioning, then apply only the
+              actions you select.
+            </p>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <FormField label="Portal host">
+                <Input
+                  value={prepPortalHost}
+                  onChange={(e) => setPrepPortalHost(e.target.value)}
+                  placeholder="https://portal.example.com"
+                />
+              </FormField>
+              <FormField label="BillMax server public IP">
+                <Input
+                  value={prepServerIp}
+                  onChange={(e) => setPrepServerIp(e.target.value)}
+                  placeholder="203.0.113.10"
+                />
+              </FormField>
+              <FormField label="RADIUS secret (optional)" className="sm:col-span-2">
+                <Input
+                  type="password"
+                  autoComplete="new-password"
+                  value={prepRadiusSecret}
+                  onChange={(e) => setPrepRadiusSecret(e.target.value)}
+                  placeholder="Shared secret"
+                />
+              </FormField>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                onClick={() => prepareRouter && previewMut.mutate(prepareRouter.id)}
+                disabled={previewMut.isPending}
+              >
+                {previewMut.isPending ? (
+                  <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Previewing…</>
+                ) : (
+                  <><Wand2 className="mr-2 h-4 w-4" /> Preview changes</>
+                )}
+              </Button>
+              {prepareRouter && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={testMut.isPending && testMut.variables?.id === prepareRouter.id}
+                  onClick={() => testMut.mutate(prepareRouter)}
+                >
+                  <PlugZap className="mr-2 h-4 w-4" /> Test connection
+                </Button>
+              )}
+            </div>
+
+            {bootstrapPreview && (bootstrapPreview.warnings?.length ?? 0) > 0 && (
+              <div className="space-y-1 rounded-lg border border-warning/30 bg-warning/10 p-3">
+                {(bootstrapPreview.warnings ?? []).map((warning, index) => (
+                  <p key={index} className="flex items-start gap-2 text-xs text-warning">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{warning}</span>
+                  </p>
+                ))}
+              </div>
+            )}
+
+            {bootstrapPreview && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-sm font-semibold">Planned changes</h4>
+                  <span className="text-xs text-muted-foreground">
+                    {selectedActions.size} of {bootstrapPreview.actions?.length ?? 0} selected
+                  </span>
+                </div>
+                {(bootstrapPreview.actions ?? []).length === 0 ? (
+                  <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+                    No changes are needed for this router.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {(bootstrapPreview.actions ?? []).map((action) => {
+                      const selected = selectedActions.has(action.id)
+                      return (
+                        <label
+                          key={action.id}
+                          className={cn(
+                            "flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors",
+                            action.blocked
+                              ? "cursor-not-allowed border-border bg-muted/30 opacity-70"
+                              : "border-input hover:border-muted-foreground/30",
+                            selected && !action.blocked && "border-primary/40 bg-primary/5",
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            className="mt-0.5 h-4 w-4 accent-primary"
+                            checked={selected && !action.blocked}
+                            disabled={action.blocked || applyBootstrapMut.isPending}
+                            onChange={() => toggleAction(action.id)}
+                          />
+                          <span className="min-w-0 flex-1 space-y-1">
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-sm font-medium">{action.title}</span>
+                              <RiskBadge risk={action.risk} />
+                              {action.exists && (
+                                <span className="inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                                  Already exists
+                                </span>
+                              )}
+                            </span>
+                            <span className="block text-xs text-muted-foreground">{action.description}</span>
+                            {action.path && (
+                              <span className="block truncate font-mono text-[11px] text-muted-foreground/80">
+                                {action.path}
+                              </span>
+                            )}
+                            {action.blocked && (
+                              <span className="flex items-start gap-1.5 text-xs text-warning">
+                                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                                <span>{action.hint || "This action cannot be applied automatically."}</span>
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    onClick={() => applyBootstrapMut.mutate()}
+                    disabled={
+                      applyBootstrapMut.isPending || selectedActions.size === 0 || !!applyResult
+                    }
+                  >
+                    {applyBootstrapMut.isPending ? (
+                      <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Applying…</>
+                    ) : (
+                      "Apply selected"
+                    )}
+                  </Button>
+                  <Button type="button" variant="ghost" onClick={closePrepare}>
+                    Close
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {applyResult && (
+              <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-3">
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  {applyResult.success && (applyResult.errors?.length ?? 0) === 0 ? (
+                    <CheckCircle2 className="h-4 w-4 text-success" />
+                  ) : (
+                    <AlertTriangle className="h-4 w-4 text-warning" />
+                  )}
+                  {applyResult.success && (applyResult.errors?.length ?? 0) === 0
+                    ? "Changes applied"
+                    : "Apply finished with issues"}
+                </div>
+
+                {(applyResult.applied?.length ?? 0) > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium text-success">Applied</p>
+                    <ul className="space-y-0.5">
+                      {(applyResult.applied ?? []).map((item) => (
+                        <li key={item} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
+                          <span className="break-words">{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {(applyResult.skipped?.length ?? 0) > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium text-muted-foreground">Skipped</p>
+                    <ul className="space-y-0.5">
+                      {(applyResult.skipped ?? []).map((item) => (
+                        <li key={item} className="text-xs text-muted-foreground">• {item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {(applyResult.errors?.length ?? 0) > 0 && (
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium text-destructive">Errors</p>
+                    <ul className="space-y-0.5">
+                      {(applyResult.errors ?? []).map((item) => (
+                        <li key={item} className="flex items-start gap-1.5 text-xs text-destructive">
+                          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          <span className="break-words">{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {confirmRollback ? (
+                  <div className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-2.5">
+                    <p className="text-xs text-foreground">
+                      Undo every change BillMax applied to this router? This removes the entries created by the
+                      preparation.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        disabled={rollbackBootstrapMut.isPending}
+                        onClick={() => rollbackBootstrapMut.mutate()}
+                      >
+                        {rollbackBootstrapMut.isPending ? (
+                          <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Undoing…</>
+                        ) : (
+                          "Yes, undo"
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={rollbackBootstrapMut.isPending}
+                        onClick={() => setConfirmRollback(false)}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setConfirmRollback(true)}
+                  >
+                    <Undo2 className="mr-2 h-4 w-4" /> Undo
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>

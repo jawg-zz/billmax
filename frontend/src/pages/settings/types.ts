@@ -52,6 +52,8 @@ export interface ProvisioningForm {
   routeros_username: string
   routeros_password: string
   radius_db_url: string
+  auto_provision: boolean
+  auto_sync_status: boolean
 }
 
 export interface HotspotPlanForm {
@@ -147,6 +149,8 @@ export const defaultProvisioning: ProvisioningForm = {
   routeros_username: "",
   routeros_password: "",
   radius_db_url: "",
+  auto_provision: false,
+  auto_sync_status: false,
 }
 
 export const defaultBilling: BillingForm = {

@@ -8,12 +8,14 @@ export function AppLayout() {
   const [searchOpen, setSearchOpen] = useState(false)
 
   return (
-    <div className="min-h-screen flex bg-background">
+    <div className="min-h-screen bg-background">
       <Sidebar />
-      <div className="flex-1 min-w-0 flex flex-col md:ml-64">
+      <div className="flex min-h-screen min-w-0 flex-col md:ml-64">
         <Header onSearchClick={() => setSearchOpen(true)} />
-        <main className="flex-1 min-w-0 p-3 sm:p-4 md:p-6 overflow-auto">
-          <Outlet />
+        <main className="min-w-0 flex-1 overflow-auto">
+          <div className="mx-auto w-full max-w-screen-2xl p-4 sm:p-6 lg:p-8">
+            <Outlet />
+          </div>
         </main>
       </div>
       <GlobalSearch open={searchOpen} onOpenChange={setSearchOpen} />

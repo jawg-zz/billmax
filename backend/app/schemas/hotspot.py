@@ -43,3 +43,7 @@ class HotspotPurchaseRequest(BaseModel):
     price: float | None = Field(default=None, ge=0)
     data_limit_mb: int | None = Field(default=None, ge=0)
     time_limit_minutes: int | None = Field(default=None, ge=0)
+
+
+class HotspotSendSmsRequest(BaseModel):
+    phone: str | None = Field(default=None, min_length=7, max_length=20)

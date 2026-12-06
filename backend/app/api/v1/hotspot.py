@@ -6,7 +6,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.dependencies import BillingStaff, get_daraja_client
+from app.dependencies import AnyStaff, BillingStaff, get_daraja_client
 from app.models.hotspot import HotspotVoucher
 from app.models.mpesa import MpesaTransaction
 from app.models.organization import Organization
@@ -15,9 +15,11 @@ from app.models.user import User
 from app.schemas.hotspot import (
     HotspotPurchaseRequest,
     HotspotRedeemRequest,
+    HotspotSendSmsRequest,
     VoucherGenerateRequest,
 )
 from app.services.hotspot_service import (
+    KENYAN_HOTSPOT_PLANS,
     HotspotVoucherError,
     expire_overdue_vouchers,
     find_voucher_for_transaction,
@@ -25,8 +27,11 @@ from app.services.hotspot_service import (
     get_voucher_by_code,
     get_voucher_stats,
     issue_voucher_for_transaction,
+    normalize_phone,
+    normalize_plan,
     redeem_voucher,
     revoke_voucher,
+    send_voucher_sms,
 )
 from app.services.mpesa_service import initiate_stk_push
 
@@ -163,9 +168,57 @@ async def revoke_voucher_endpoint(
     return _voucher_dict(voucher)
 
 
+@router.post("/vouchers/{voucher_id}/send-sms")
+async def send_voucher_sms_endpoint(
+    voucher_id: uuid.UUID,
+    data: HotspotSendSmsRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(AnyStaff),
+):
+    result = await db.execute(
+        select(HotspotVoucher).where(
+            HotspotVoucher.id == voucher_id,
+            HotspotVoucher.organization_id == user.organization_id,
+        )
+    )
+    voucher = result.scalar_one_or_none()
+    if voucher is None:
+        raise HTTPException(status_code=404, detail="Voucher not found")
+
+    recipient = normalize_phone((data.phone if data else None) or voucher.phone)
+    if not recipient:
+        raise HTTPException(
+            status_code=400, detail="No recipient phone number available"
+        )
+
+    sent, error, provider = await send_voucher_sms(db, voucher, recipient)
+    await db.commit()
+    if not sent:
+        raise HTTPException(
+            status_code=400, detail=error or "SMS could not be sent"
+        )
+
+    return {"sent": True, "phone": recipient, "provider": provider}
+
+
 # ---------------------------------------------------------------------------
 # Public endpoints
 # ---------------------------------------------------------------------------
+
+
+@router.get("/plans")
+async def public_hotspot_plans(
+    organization_id: uuid.UUID | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    org = await _resolve_organization(db, organization_id)
+    configured = await _configured_hotspot_plans(db, org.id)
+    source = configured if configured else KENYAN_HOTSPOT_PLANS
+    return {
+        "currency": "KES",
+        "organization_id": str(org.id),
+        "plans": [normalize_plan(plan) for plan in source],
+    }
 
 
 @router.get("/status")

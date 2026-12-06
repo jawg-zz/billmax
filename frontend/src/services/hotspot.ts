@@ -1,5 +1,9 @@
 import api from "./api"
 
+export function hotspotRedeemUrl(code: string): string {
+  return `${window.location.origin}/hotspot?code=${encodeURIComponent(code)}`
+}
+
 export interface HotspotVoucher {
   id: string
   organization_id: string

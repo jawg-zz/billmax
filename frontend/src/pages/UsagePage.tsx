@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query"
 import { getUsageSummary, enforceFup } from "@/services/usage"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { PageTransition } from "@/components/shared/PageTransition"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { QueryError } from "@/components/shared/QueryError"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CardSkeleton } from "@/components/ui/Skeleton"
 import { Skeleton } from "@/components/ui/Skeleton"
@@ -11,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/components/ui/Toaster"
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts"
+import { chartAxisTick, chartCapBarFill, chartTooltipProps } from "@/lib/chart"
 import { Activity, Zap, AlertTriangle, Search, Loader2 } from "lucide-react"
 
 export function UsagePage() {
@@ -19,7 +22,7 @@ export function UsagePage() {
   const [enforcing, setEnforcing] = useState(false)
   const [enforceResult, setEnforceResult] = useState<string | null>(null)
 
-  const { data: summaries, isLoading, refetch } = useQuery({
+  const { data: summaries, isLoading, isError, refetch } = useQuery({
     queryKey: ["usage-summary"],
     queryFn: () => getUsageSummary({ days: 30 }),
   })
@@ -75,6 +78,14 @@ export function UsagePage() {
           }
         />
 
+        {isError ? (
+          <QueryError
+            title="Couldn't load usage data"
+            message="Network usage failed to load. Please try again."
+            onRetry={() => refetch()}
+          />
+        ) : (
+          <>
         {enforceResult && (
           <div className={`text-sm p-3 rounded-md ${
             enforceResult.includes("Failed") ? "bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-400" : "bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-400"
@@ -135,15 +146,15 @@ export function UsagePage() {
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={chartData}>
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis unit=" GB" tick={{ fontSize: 11 }} />
-                    <Tooltip />
+                    <XAxis dataKey="name" tick={chartAxisTick} tickLine={false} axisLine={false} />
+                    <YAxis unit=" GB" tick={chartAxisTick} tickLine={false} axisLine={false} />
+                    <Tooltip {...chartTooltipProps} />
                     <Bar dataKey="usage" name="Used (GB)" stackId="a">
                       {chartData.map((entry, i) => (
                         <Cell key={i} fill={entry.percent >= 100 ? "#ef4444" : entry.percent >= 80 ? "#f59e0b" : "#22c55e"} />
                       ))}
                     </Bar>
-                    <Bar dataKey="cap" name="Cap (GB)" stackId="a" fill="#e5e7eb" />
+                    <Bar dataKey="cap" name="Cap (GB)" stackId="a" fill={chartCapBarFill} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -170,10 +181,16 @@ export function UsagePage() {
               <Skeleton key={i} className="h-12 w-full" />
             ))}
           </div>
+        ) : (filtered ?? []).length === 0 ? (
+          <EmptyState
+            icon={<Activity className="h-12 w-12" />}
+            title={search ? "No matching usage records" : "No usage data available"}
+            description={search ? "Try a different customer or plan name." : "Usage will appear once customers start consuming data."}
+          />
         ) : (
           <div className="rounded-md border overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full">
+            <div className="overflow-x-auto scrollbar-thin">
+              <table className="w-full min-w-[720px]">
                 <thead>
                   <tr className="border-b bg-muted/50">
                     <th className="text-left p-3 text-sm font-semibold text-muted-foreground">Customer</th>
@@ -186,14 +203,7 @@ export function UsagePage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(filtered ?? []).length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="text-center py-12 text-muted-foreground">
-                        {search ? "No results match your search" : "No usage data available"}
-                      </td>
-                    </tr>
-                  ) : (
-                    (filtered ?? []).map((s) => (
+                  {(filtered ?? []).map((s) => (
                       <tr key={s.subscription_id} className="border-b last:border-0 hover:bg-muted/50 transition-colors">
                         <td className="p-3 text-sm font-medium">{s.customer_name}</td>
                         <td className="p-3 text-sm">{s.plan_name}</td>
@@ -219,12 +229,13 @@ export function UsagePage() {
                           )}
                         </td>
                       </tr>
-                    ))
-                  )}
+                    ))}
                 </tbody>
               </table>
             </div>
           </div>
+        )}
+          </>
         )}
       </div>
     </PageTransition>

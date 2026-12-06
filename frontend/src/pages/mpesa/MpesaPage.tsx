@@ -14,7 +14,8 @@ import { PageHeader } from "@/components/shared/PageHeader"
 import { PageTransition } from "@/components/shared/PageTransition"
 import { DataTable, type Column } from "@/components/shared/DataTable"
 import { StatusBadge } from "@/components/shared/StatusBadge"
-import { EmptyState } from "@/components/ui/EmptyState"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { QueryError } from "@/components/shared/QueryError"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -42,7 +43,7 @@ export function MpesaPage() {
   const [statusFilter, setStatusFilter] = useState("")
   const [showStkDialog, setShowStkDialog] = useState(false)
 
-  const { data: listResponse, isLoading } = useQuery({
+  const { data: listResponse, isLoading, isError, refetch } = useQuery({
     queryKey: ["mpesa", search, statusFilter],
     queryFn: () =>
       listMpesaTransactions({
@@ -103,7 +104,7 @@ export function MpesaPage() {
         title="M-Pesa Transactions"
         description={`${totalCount} Safaricom Daraja API transactions`}
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               variant="outline"
               onClick={() => reconcileMutation.mutate()}
@@ -155,12 +156,12 @@ export function MpesaPage() {
       </div>
 
       {/* Filters */}
-      <div className="flex gap-4 mb-4">
+      <div className="flex flex-col sm:flex-row gap-3 mb-4">
         <Input
           placeholder="Search by phone, receipt, or reference..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="max-w-sm"
+          className="w-full sm:max-w-sm"
         />
         <Select
           value={statusFilter}
@@ -172,11 +173,17 @@ export function MpesaPage() {
             { value: "failed", label: "Failed" },
             { value: "cancelled", label: "Cancelled" },
           ]}
-          className="max-w-[200px]"
+          className="w-full sm:max-w-[200px]"
         />
       </div>
 
-      {!isLoading && transactions.length === 0 ? (
+      {isError ? (
+        <QueryError
+          title="Couldn't load M-Pesa transactions"
+          message="The transaction list failed to load. Please try again."
+          onRetry={() => refetch()}
+        />
+      ) : !isLoading && transactions.length === 0 ? (
         <EmptyState
           icon={<Phone className="h-12 w-12" />}
           title="No M-Pesa transactions yet"

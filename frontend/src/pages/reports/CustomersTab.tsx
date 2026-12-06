@@ -3,7 +3,10 @@ import { useQuery } from "@tanstack/react-query"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/Skeleton"
+import { QueryError } from "@/components/shared/QueryError"
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts"
+import { chartAxisTick, chartTooltipProps } from "@/lib/chart"
 import { customerReport, exportCsv } from "@/services/reports"
 import { useDateRange } from "./useDateRange"
 import { Download, Users, UserCheck, UserX, UserPlus } from "lucide-react"
@@ -13,7 +16,7 @@ export default function CustomersTab() {
   const [to, setTo] = useState("")
   const [params, setParams] = useState<{ from_date?: string; to_date?: string }>({})
   const { presets } = useDateRange()
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["report-customers", params],
     queryFn: () => customerReport(params),
   })
@@ -27,7 +30,27 @@ export default function CustomersTab() {
     })
   }
 
-  if (isLoading) return <div className="text-center py-8 text-muted-foreground">Loading...</div>
+  if (isError) {
+    return (
+      <QueryError
+        title="Couldn't load customers report"
+        message="The customers report failed to load. Please try again."
+        onRetry={() => refetch()}
+      />
+    )
+  }
+  if (isLoading) {
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-28 w-full rounded-xl" />
+          ))}
+        </div>
+        <Skeleton className="h-64 w-full rounded-xl" />
+      </div>
+    )
+  }
   if (!data) return null
 
   return (
@@ -47,7 +70,7 @@ export default function CustomersTab() {
             {p.label}
           </Button>
         ))}
-        <div className="w-px h-8 bg-border mx-1" />
+        <div className="hidden sm:block w-px h-8 bg-border mx-1" />
         <div className="space-y-1">
           <label className="text-xs font-medium">From</label>
           <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-8" />
@@ -106,9 +129,9 @@ export default function CustomersTab() {
         <CardContent className="h-64">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={[...data.signups_by_month].reverse()}>
-              <XAxis dataKey="label" fontSize={11} tickLine={false} axisLine={false} />
-              <YAxis fontSize={11} tickLine={false} axisLine={false} allowDecimals={false} />
-              <Tooltip />
+              <XAxis dataKey="label" tick={chartAxisTick} tickLine={false} axisLine={false} />
+              <YAxis tick={chartAxisTick} tickLine={false} axisLine={false} allowDecimals={false} />
+              <Tooltip {...chartTooltipProps} />
               <Bar dataKey="count" fill="#10b981" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>

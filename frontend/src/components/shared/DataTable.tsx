@@ -89,8 +89,8 @@ export function DataTable<T extends Record<string, any>>({
 
   return (
     <div className="rounded-md border overflow-hidden bg-card">
-      <div className={cn("overflow-x-auto relative", responsive && "-mx-3 md:mx-0")}>
-        <table className="w-full" style={minWidth ? { minWidth } : undefined}>
+      <div className={cn("overflow-x-auto relative scrollbar-thin", responsive && "w-full")}>
+        <table className="w-full" style={{ minWidth: minWidth ?? "560px" }}>
           <thead>
             <tr className="border-b bg-muted/50 sticky top-0 z-10">
               {columns.map((col) => (
@@ -152,16 +152,19 @@ export function DataTable<T extends Record<string, any>>({
 
       {sorted.length > pageSize && (
         <div className="flex flex-col sm:flex-row items-center justify-between px-3 md:px-4 py-3 border-t bg-muted/30 text-sm gap-2">
-          <span className="hidden sm:inline text-muted-foreground">
+          <span className="text-xs sm:text-sm text-muted-foreground">
             {sorted.length} result{sorted.length !== 1 ? "s" : ""}
             {pageSize < sorted.length && (
-              <> · showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, sorted.length)}</>
+              <span className="hidden sm:inline">
+                {" "}· showing {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, sorted.length)}
+              </span>
             )}
           </span>
           <div className="flex items-center gap-1">
             <button
-              className="p-1.5 rounded hover:bg-muted disabled:opacity-30 transition-colors"
+              className="flex h-8 w-8 items-center justify-center rounded hover:bg-muted disabled:opacity-30 transition-colors"
               disabled={page <= 1}
+              aria-label="Previous page"
               onClick={() => setPage((p) => Math.max(1, p - 1))}
             >
               <ChevronLeft className="h-4 w-4" />
@@ -181,11 +184,12 @@ export function DataTable<T extends Record<string, any>>({
                 <button
                   key={pageNum}
                   className={cn(
-                    "px-1.5 md:px-2.5 py-0.5 md:py-1 rounded text-sm font-medium transition-colors",
+                    "flex h-8 min-w-8 items-center justify-center rounded px-2 text-sm font-medium transition-colors",
                     page === pageNum
                       ? "bg-primary text-primary-foreground"
                       : "hover:bg-muted text-muted-foreground",
                   )}
+                  aria-current={page === pageNum ? "page" : undefined}
                   onClick={() => setPage(pageNum)}
                 >
                   {pageNum}
@@ -193,8 +197,9 @@ export function DataTable<T extends Record<string, any>>({
               )
             })}
             <button
-              className="p-1.5 rounded hover:bg-muted disabled:opacity-30 transition-colors"
+              className="flex h-8 w-8 items-center justify-center rounded hover:bg-muted disabled:opacity-30 transition-colors"
               disabled={page >= totalPages}
+              aria-label="Next page"
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
             >
               <ChevronRight className="h-4 w-4" />

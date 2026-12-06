@@ -3,7 +3,10 @@ import { useQuery } from "@tanstack/react-query"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/Skeleton"
+import { QueryError } from "@/components/shared/QueryError"
 import { ComposedChart, Bar, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts"
+import { chartAxisTick, chartTooltipProps } from "@/lib/chart"
 import { revenueReport, exportCsv } from "@/services/reports"
 import { useDateRange } from "./useDateRange"
 import { TrendingUp, DollarSign, Receipt, Download } from "lucide-react"
@@ -13,7 +16,7 @@ export default function RevenueTab() {
   const [to, setTo] = useState("")
   const [params, setParams] = useState<{ from_date?: string; to_date?: string }>({})
   const { presets } = useDateRange()
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["report-revenue", params],
     queryFn: () => revenueReport(params),
   })
@@ -62,7 +65,7 @@ export default function RevenueTab() {
             {p.label}
           </Button>
         ))}
-        <div className="w-px h-8 bg-border mx-1" />
+        <div className="hidden sm:block w-px h-8 bg-border mx-1" />
         <div className="space-y-1">
           <label className="text-xs font-medium">From</label>
           <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-8" />
@@ -77,9 +80,24 @@ export default function RevenueTab() {
         </Button>
       </div>
 
-      {isLoading ? <div className="text-center py-8 text-muted-foreground">Loading...</div> : data ? (
+      {isError ? (
+        <QueryError
+          title="Couldn't load revenue report"
+          message="The revenue report failed to load. Please try again."
+          onRetry={() => refetch()}
+        />
+      ) : isLoading ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <Skeleton key={i} className="h-28 w-full rounded-xl" />
+            ))}
+          </div>
+          <Skeleton className="h-80 w-full rounded-xl" />
+        </div>
+      ) : data ? (
         <>
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <Card className="shadow-card">
               <CardHeader className="pb-2 flex flex-row items-center justify-between">
                 <CardTitle className="text-sm">Total Revenue</CardTitle>
@@ -122,9 +140,9 @@ export default function RevenueTab() {
             <CardContent className="h-80">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartData}>
-                  <XAxis dataKey="label" fontSize={11} tickLine={false} axisLine={false} />
-                  <YAxis fontSize={11} tickLine={false} axisLine={false} tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
-                  <Tooltip formatter={(v: number) => `KES ${v.toLocaleString()}`} />
+                  <XAxis dataKey="label" tick={chartAxisTick} tickLine={false} axisLine={false} />
+                  <YAxis tick={chartAxisTick} tickLine={false} axisLine={false} tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} />
+                  <Tooltip {...chartTooltipProps} formatter={(v: number) => `KES ${v.toLocaleString()}`} />
                   <Bar dataKey="revenue" fill="#0c8ee7" radius={[4, 4, 0, 0]} />
                   <Line type="monotone" dataKey="prevRevenue" stroke="#f59e0b" strokeWidth={2} dot={false} connectNulls strokeDasharray="4 4" />
                 </ComposedChart>
@@ -133,13 +151,14 @@ export default function RevenueTab() {
           </Card>
 
           <div className="rounded-xl border border-border/50 overflow-hidden shadow-card">
-            <table className="w-full text-sm">
+            <div className="overflow-x-auto scrollbar-thin">
+            <table className="w-full min-w-[480px] text-sm">
               <thead>
                 <tr className="border-b bg-muted/50">
-                  <th className="text-left px-4 py-2">Month</th>
-                  <th className="text-right px-4 py-2">Revenue</th>
-                  <th className="text-right px-4 py-2">VAT</th>
-                  <th className="text-right px-4 py-2">Invoices</th>
+                  <th className="text-left px-4 py-2 whitespace-nowrap">Month</th>
+                  <th className="text-right px-4 py-2 whitespace-nowrap">Revenue</th>
+                  <th className="text-right px-4 py-2 whitespace-nowrap">VAT</th>
+                  <th className="text-right px-4 py-2 whitespace-nowrap">Invoices</th>
                 </tr>
               </thead>
               <tbody>
@@ -153,6 +172,7 @@ export default function RevenueTab() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </>
       ) : null}

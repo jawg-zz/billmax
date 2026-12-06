@@ -1,4 +1,5 @@
-import { CreditCard, FileText, UserPlus, AlertTriangle, type LucideIcon } from "lucide-react"
+import { CreditCard, FileText, UserPlus, AlertTriangle, Activity, type LucideIcon } from "lucide-react"
+import { EmptyState } from "@/components/shared/EmptyState"
 
 interface ActivityEvent {
   type: string
@@ -28,7 +29,14 @@ interface ActivityFeedProps {
 
 export function ActivityFeed({ items }: ActivityFeedProps) {
   if (items.length === 0) {
-    return <p className="text-sm text-muted-foreground py-8 text-center">No recent activity</p>
+    return (
+      <EmptyState
+        icon={<Activity className="h-8 w-8" />}
+        title="No recent activity"
+        description="Payments, invoices and new subscriptions will show up here."
+        className="py-8"
+      />
+    )
   }
 
   return (

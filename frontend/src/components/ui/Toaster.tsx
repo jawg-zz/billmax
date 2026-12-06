@@ -50,12 +50,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ toast }}>
       {children}
-      <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2 max-w-sm w-full pointer-events-none">
+      <div className="fixed bottom-4 right-4 left-4 sm:left-auto z-[100] flex flex-col gap-2 max-w-sm w-auto sm:w-full pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}
             className={cn(
-              "pointer-events-auto bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700",
+              "pointer-events-auto bg-card text-card-foreground border border-border",
               "rounded-lg shadow-lg p-4 border-l-4 animate-in slide-in-from-right",
               "flex items-start gap-3",
               colors[t.type],
@@ -64,12 +64,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           >
             <div className="shrink-0 mt-0.5">{icons[t.type]}</div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{t.title}</p>
-              {t.message && <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{t.message}</p>}
+              <p className="text-sm font-medium text-foreground">{t.title}</p>
+              {t.message && <p className="text-xs text-muted-foreground mt-0.5">{t.message}</p>}
             </div>
             <button
               onClick={() => remove(t.id)}
-              className="shrink-0 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+              className="shrink-0 text-muted-foreground hover:text-foreground transition-colors"
             >
               <X className="h-4 w-4" />
             </button>

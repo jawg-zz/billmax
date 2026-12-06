@@ -8,9 +8,9 @@ export function Header({ onSearchClick }: { onSearchClick?: () => void }) {
   const { user, logout } = useAuth()
 
   return (
-    <header className="h-14 border-b border-border bg-card/80 backdrop-blur-md flex items-center justify-between px-4 lg:px-6 gap-2 sticky top-0 z-20">
-      <div className="flex items-center gap-3">
-        <MobileMenuButton className="md:hidden" />
+    <header className="h-14 border-b border-border bg-card/80 backdrop-blur-md flex items-center justify-between px-3 sm:px-4 lg:px-6 gap-2 sticky top-0 z-20">
+      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <MobileMenuButton className="md:hidden shrink-0" />
         <div className="hidden md:flex items-center gap-1.5 text-sm text-muted-foreground">
           <span className="text-foreground font-medium">Dashboard</span>
         </div>
@@ -27,14 +27,14 @@ export function Header({ onSearchClick }: { onSearchClick?: () => void }) {
           </kbd>
         </button>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {user && (
-          <div className="flex sm:flex items-center gap-2 mr-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">
+          <div className="flex items-center gap-2 mr-1 sm:mr-2 min-w-0">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-bold text-primary">
               {user.email?.charAt(0).toUpperCase()}
             </div>
-            <div className="hidden sm:block text-right">
-              <p className="text-xs font-medium leading-tight">{user.email}</p>
+            <div className="hidden sm:block text-right min-w-0">
+              <p className="text-xs font-medium leading-tight truncate max-w-[180px]">{user.email}</p>
               <p className="text-[10px] text-muted-foreground capitalize leading-tight">{user.role}</p>
             </div>
           </div>

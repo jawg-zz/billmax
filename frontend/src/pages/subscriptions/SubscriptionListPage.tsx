@@ -9,7 +9,8 @@ import { PageHeader } from "@/components/shared/PageHeader"
 import { PageTransition } from "@/components/shared/PageTransition"
 import { DataTable, type Column } from "@/components/shared/DataTable"
 import { StatusBadge } from "@/components/shared/StatusBadge"
-import { EmptyState } from "@/components/ui/EmptyState"
+import { EmptyState } from "@/components/shared/EmptyState"
+import { QueryError } from "@/components/shared/QueryError"
 import { FormField } from "@/components/ui/FormField"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -29,7 +30,7 @@ export function SubscriptionListPage() {
     customer_id: "", plan_id: "", next_billing_date: "",
   })
 
-  const { data: subs, isLoading } = useQuery({ queryKey: ["subscriptions"], queryFn: () => listSubscriptions() })
+  const { data: subs, isLoading, isError, refetch } = useQuery({ queryKey: ["subscriptions"], queryFn: () => listSubscriptions() })
   const { data: customers } = useQuery({ queryKey: ["customers"], queryFn: () => listCustomers() })
   const { data: plans } = useQuery({ queryKey: ["plans"], queryFn: () => listPlans() })
 
@@ -140,7 +141,13 @@ export function SubscriptionListPage() {
         }
       />
 
-      {!isLoading && (subs ?? []).length === 0 ? (
+      {isError ? (
+        <QueryError
+          title="Couldn't load subscriptions"
+          message="The subscription list failed to load. Please try again."
+          onRetry={() => refetch()}
+        />
+      ) : !isLoading && (subs ?? []).length === 0 ? (
         <EmptyState
           icon={<Radio className="h-12 w-12" />}
           title="No subscriptions yet"

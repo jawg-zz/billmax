@@ -6,6 +6,7 @@ import { ActivityFeed } from "@/components/dashboard/ActivityFeed"
 import { RevenueChart } from "@/components/dashboard/RevenueChart"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { PageTransition } from "@/components/shared/PageTransition"
+import { QueryError } from "@/components/shared/QueryError"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CardSkeleton } from "@/components/ui/Skeleton"
 import { Skeleton } from "@/components/ui/Skeleton"
@@ -38,23 +39,33 @@ export function DashboardPage() {
   const navigate = useNavigate()
   const [billingRunning, setBillingRunning] = useState(false)
 
-  const { data: stats, isLoading } = useQuery<Stats>({
+  const {
+    data: stats,
+    isLoading,
+    isError: statsError,
+    refetch: refetchStats,
+  } = useQuery<Stats>({
     queryKey: ["dashboard"],
     queryFn: () => api.get("/dashboard/stats").then((r) => r.data),
     refetchInterval: 30000,
   })
 
-  const { data: activity, isLoading: activityLoading } = useQuery({
+  const {
+    data: activity,
+    isLoading: activityLoading,
+    isError: activityError,
+    refetch: refetchActivity,
+  } = useQuery({
     queryKey: ["dashboard-activity"],
     queryFn: () => api.get("/dashboard/activity").then((r) => r.data),
     refetchInterval: 15000,
   })
 
   const aging = [
-    { label: "1-7 days", count: stats?.overdue_aging.days_1_7 ?? 0, color: "bg-yellow-400" },
+    { label: "1-7 days", count: stats?.overdue_aging.days_1_7 ?? 0, color: "bg-warning" },
     { label: "8-14 days", count: stats?.overdue_aging.days_8_14 ?? 0, color: "bg-orange-400" },
-    { label: "15-29 days", count: stats?.overdue_aging.days_15_29 ?? 0, color: "bg-red-400" },
-    { label: "30+ days", count: stats?.overdue_aging.over_30 ?? 0, color: "bg-red-700" },
+    { label: "15-29 days", count: stats?.overdue_aging.days_15_29 ?? 0, color: "bg-destructive/70" },
+    { label: "30+ days", count: stats?.overdue_aging.over_30 ?? 0, color: "bg-destructive" },
   ]
 
   const maxOverdue = Math.max(...aging.map((a) => a.count), 1)
@@ -63,10 +74,17 @@ export function DashboardPage() {
     <PageTransition>
       <PageHeader title="Dashboard" description="Overview of your ISP operations" />
 
-      {isLoading ? (
+      {statsError ? (
+        <QueryError
+          className="mb-6"
+          title="Couldn't load dashboard stats"
+          message="The overview data failed to load. Check your connection and try again."
+          onRetry={() => refetchStats()}
+        />
+      ) : isLoading ? (
         <CardSkeleton count={6} />
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 md:gap-4 mb-6">
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 md:gap-4 mb-6">
           <StatsCard title="Customers" value={stats?.total_customers ?? 0} icon={Users} color="text-blue-600" />
           <StatsCard title="Active Subs" value={stats?.active_subscriptions ?? 0} icon={Radio} color="text-green-600" />
           <StatsCard title="Outstanding" value={`KES ${(stats?.total_outstanding ?? 0).toLocaleString()}`} icon={Receipt} color="text-orange-600" />
@@ -134,7 +152,14 @@ export function DashboardPage() {
             <CardTitle className="text-sm font-semibold text-foreground">Recent Activity</CardTitle>
           </CardHeader>
           <CardContent>
-            {activityLoading ? (
+            {activityError ? (
+              <QueryError
+                title="Couldn't load activity"
+                message="Recent activity failed to load."
+                onRetry={() => refetchActivity()}
+                className="py-8"
+              />
+            ) : activityLoading ? (
               <div className="space-y-4">
                 {Array.from({ length: 4 }).map((_, i) => (
                   <div key={i} className="flex gap-4">

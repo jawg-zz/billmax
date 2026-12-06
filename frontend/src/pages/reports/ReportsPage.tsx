@@ -32,11 +32,11 @@ export function ReportsPage() {
   return (
     <PageTransition>
       <PageHeader title="Reports" description="Business analytics and tax summaries" />
-      <div className="flex gap-1 mb-6 border-b pb-1 overflow-x-auto">
+      <div className="flex gap-1 mb-6 border-b pb-1 overflow-x-auto scrollbar-thin">
         {tabs.map((t) => (
           <button
             key={t.key}
-            className={`px-4 py-2 text-sm font-medium rounded-t transition-colors ${
+            className={`px-3 sm:px-4 py-2 text-sm font-medium rounded-t whitespace-nowrap transition-colors ${
               activeTab === t.key
                 ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:text-foreground hover:bg-accent"

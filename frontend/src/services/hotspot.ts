@@ -137,6 +137,27 @@ export interface SendVoucherSmsResponse {
   detail?: string
 }
 
+export interface HotspotConnectInput {
+  code: string
+  mac?: string
+  ip?: string
+}
+
+export interface HotspotConnectResponse {
+  status: string
+  online: boolean
+  authorized: boolean
+  code: string
+  expires_at: string | null
+  voucher: HotspotVoucher | null
+  message?: string
+}
+
+export async function connectHotspotDevice(data: HotspotConnectInput) {
+  const res = await api.post("/hotspot/connect", data)
+  return res.data as HotspotConnectResponse
+}
+
 export async function listHotspotPlans(organizationId?: string) {
   const res = await api.get("/hotspot/plans", {
     params: organizationId ? { organization_id: organizationId } : undefined,

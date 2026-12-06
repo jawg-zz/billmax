@@ -7,6 +7,7 @@ import {
   sendTestSms,
   type SmsTestResult,
 } from "@/services/settings"
+import { listRouters } from "@/services/routers"
 import { PageTransition } from "@/components/shared/PageTransition"
 import { PageHeader } from "@/components/shared/PageHeader"
 import { CardSkeleton } from "@/components/ui/Skeleton"
@@ -67,6 +68,7 @@ export function SettingsPage() {
   const [billingForm, setBillingForm] = useState<BillingForm>(defaultBilling)
   const [smsForm, setSmsForm] = useState<SmsForm>(defaultSms)
   const [hotspotPlans, setHotspotPlans] = useState<HotspotPlanForm[]>([])
+  const [hotspotRouterId, setHotspotRouterId] = useState("")
   const [smsTestForm, setSmsTestForm] = useState({
     to: "",
     message: "This is a test SMS from BillMax.",
@@ -78,6 +80,18 @@ export function SettingsPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["settings"],
     queryFn: getSettings,
+  })
+
+  const {
+    data: routers,
+    isLoading: routersLoading,
+    isError: routersError,
+    refetch: refetchRouters,
+  } = useQuery({
+    queryKey: ["routers"],
+    queryFn: () => listRouters(),
+    enabled: activeTab === "hotspot",
+    staleTime: 60_000,
   })
 
   useEffect(() => {
@@ -165,6 +179,9 @@ export function SettingsPage() {
         ? [hotspotConfig]
         : [])
     setHotspotPlans(parseHotspotPlans(hotspotSource))
+    setHotspotRouterId(
+      hotspotConfig?.router_id == null ? "" : String(hotspotConfig.router_id),
+    )
   }, [data])
 
   const setStatus = (tab: TabKey, status?: SaveStatus) => {
@@ -360,6 +377,7 @@ export function SettingsPage() {
     saveConfig("hotspot", {
       hotspot: {
         ...(data?.config?.hotspot ?? {}),
+        router_id: hotspotRouterId.trim() || null,
         plans: buildHotspotPlans(hotspotPlans),
       },
     })
@@ -508,6 +526,12 @@ export function SettingsPage() {
           <HotspotSettingsTab
             plans={hotspotPlans}
             setPlans={setHotspotPlans}
+            routerId={hotspotRouterId}
+            setRouterId={setHotspotRouterId}
+            routers={routers ?? []}
+            routersLoading={routersLoading}
+            routersError={routersError}
+            onRetryRouters={() => void refetchRouters()}
             onSave={handleSaveHotspot}
             isSaving={savingTab === "hotspot"}
             status={saveStatuses.hotspot ?? null}

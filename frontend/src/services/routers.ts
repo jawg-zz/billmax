@@ -12,6 +12,7 @@ export interface Router {
   location: string | null
   is_active: boolean
   use_tls?: boolean
+  capabilities?: string[]
   last_seen_at?: string | null
   last_status?: string | null
   last_error?: string | null
@@ -53,13 +54,19 @@ export interface RouterProbeServices {
 }
 
 export interface RouterProbeDetails {
-  host: string
-  port: number
-  use_tls: boolean
+  host?: string
+  port?: number
+  use_tls?: boolean
   identity?: string | null
   version?: string | null
   board_name?: string | null
   services?: RouterProbeServices
+  reachable?: boolean
+  http_status?: number | null
+  title?: string | null
+  server?: string | null
+  latency_ms?: number | null
+  tls?: boolean
 }
 
 export interface RouterDiagnostic {

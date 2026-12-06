@@ -13,6 +13,7 @@ from app.models.router import Router
 from app.provisioning import get_provisioning_backend
 from app.provisioning.base import ProvisioningBackend
 from app.provisioning.freeradius import FreeRADIUSBackend, MockFreeRADIUSBackend
+from app.provisioning.generic import UnsupportedRouterBackend
 from app.provisioning.routeros import MikroTikBackend
 from app.provisioning.registry import get_all_backends
 from app.services.router_health import record_provisioning_health
@@ -51,6 +52,17 @@ async def _get_backends_for_sub(
                     return [MockFreeRADIUSBackend()]
                 else:
                     return [FreeRADIUSBackend()]
+            else:
+                # Generic/unknown devices are monitor-only. Never fall through
+                # to the globally configured backend: that would provision a
+                # different device than the subscription's router.
+                logger.warning(
+                    "Router %s of type '%s' has no provisioning driver; "
+                    "returning a monitor-only failure",
+                    router.id,
+                    router.type,
+                )
+                return [UnsupportedRouterBackend(router.type)]
     return get_all_backends()
 
 
@@ -132,10 +144,22 @@ async def provision_subscription(
 
     await db.commit()
     await _persist_health_for_sub(db, sub, results)
+    success = all(r["result"].get("success", False) for r in results)
+    error = None
+    if not success:
+        error = next(
+            (
+                r["result"].get("error")
+                for r in results
+                if not r["result"].get("success") and r["result"].get("error")
+            ),
+            "Provisioning failed",
+        )
     return {
-        "success": all(r["result"].get("success", False) for r in results),
+        "success": success,
         "username": username,
         "password": password,
+        "error": error,
         "details": results,
     }
 

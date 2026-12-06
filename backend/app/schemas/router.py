@@ -1,7 +1,38 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
+
+_CAPABILITIES: dict[str, list[str]] = {
+    "mikrotik_routeros": [
+        "provision",
+        "suspend",
+        "restore",
+        "speed",
+        "deprovision",
+        "ping",
+        "diagnostics",
+        "bootstrap",
+    ],
+    "freeradius": [
+        "provision",
+        "suspend",
+        "restore",
+        "speed",
+        "deprovision",
+    ],
+}
+
+_MONITOR_ONLY_CAPABILITIES = ["health"]
+
+
+def capabilities_for_type(router_type: str | None) -> list[str]:
+    """Return the honest capability list for a router type.
+
+    Unknown and generic device types are monitoring-only: advertising
+    provisioning capabilities they cannot honour would be misleading.
+    """
+    return list(_CAPABILITIES.get(router_type or "", _MONITOR_ONLY_CAPABILITIES))
 
 
 class RouterBase(BaseModel):
@@ -45,6 +76,11 @@ class RouterRead(RouterBase):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+    @computed_field
+    @property
+    def capabilities(self) -> list[str]:
+        return capabilities_for_type(self.type)
 
 
 class RouterTestConnectionResponse(BaseModel):

@@ -24,6 +24,12 @@ from app.services.provisioning_service import (
 
 logger = get_logger("auto_provisioning")
 
+_PROVISIONABLE_ROUTER_TYPES = {"mikrotik_routeros", "freeradius"}
+
+
+def _supports_provisioning(router_type: str | None) -> bool:
+    return (router_type or "") in _PROVISIONABLE_ROUTER_TYPES
+
 
 async def _provisioning_config(
     db: AsyncSession, organization_id: uuid.UUID
@@ -83,6 +89,17 @@ async def maybe_auto_provision(
 
         router_id = await _resolve_router(db, sub)
         if not router_id:
+            return None
+
+        router = await db.get(Router, router_id)
+        if router is not None and not _supports_provisioning(router.type):
+            logger.info(
+                "Skipping auto-provisioning for subscription %s: router %s "
+                "type '%s' supports monitoring only",
+                sub_id,
+                router_id,
+                router.type,
+            )
             return None
 
         if not sub.router_id:

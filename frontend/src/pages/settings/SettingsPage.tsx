@@ -12,15 +12,17 @@ import { PageHeader } from "@/components/shared/PageHeader"
 import { CardSkeleton } from "@/components/ui/Skeleton"
 import { useToast } from "@/components/ui/Toaster"
 import { cn } from "@/lib/utils"
-import { Bell, Building2, MessageSquare, Network, ReceiptText, Smartphone } from "lucide-react"
+import { Bell, Building2, MessageSquare, Network, ReceiptText, Smartphone, Wifi } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 import { GeneralSettingsTab } from "./GeneralSettingsTab"
 import { BillingSettingsTab } from "./BillingSettingsTab"
 import { MpesaSettingsTab } from "./MpesaSettingsTab"
 import { SmsSettingsTab } from "./SmsSettingsTab"
 import { ProvisioningSettingsTab } from "./ProvisioningSettingsTab"
+import { HotspotSettingsTab } from "./HotspotSettingsTab"
 import { NotificationsSettingsTab } from "./NotificationsSettingsTab"
 import {
+  buildHotspotPlans,
   defaultBilling,
   defaultEmail,
   defaultMpesa,
@@ -30,7 +32,9 @@ import {
   defaultWhatsapp,
   type BillingForm,
   type EmailForm,
+  type HotspotPlanForm,
   type MpesaForm,
+  parseHotspotPlans,
   type OrgForm,
   type ProvisioningForm,
   type SaveStatus,
@@ -45,6 +49,7 @@ const tabs: { key: TabKey; label: string; icon: LucideIcon }[] = [
   { key: "mpesa", label: "M-Pesa", icon: Smartphone },
   { key: "sms", label: "SMS", icon: MessageSquare },
   { key: "provisioning", label: "Provisioning", icon: Network },
+  { key: "hotspot", label: "Hotspot", icon: Wifi },
   { key: "notifications", label: "Notifications", icon: Bell },
 ]
 
@@ -61,6 +66,7 @@ export function SettingsPage() {
     useState<ProvisioningForm>(defaultProvisioning)
   const [billingForm, setBillingForm] = useState<BillingForm>(defaultBilling)
   const [smsForm, setSmsForm] = useState<SmsForm>(defaultSms)
+  const [hotspotPlans, setHotspotPlans] = useState<HotspotPlanForm[]>([])
   const [smsTestForm, setSmsTestForm] = useState({
     to: "",
     message: "This is a test SMS from BillMax.",
@@ -152,6 +158,13 @@ export function SettingsPage() {
         from_number: c.sms?.twilio?.from_number ?? "",
       },
     })
+    const hotspotConfig = c.hotspot
+    const hotspotSource =
+      hotspotConfig?.plans ??
+      (hotspotConfig && typeof hotspotConfig === "object" && hotspotConfig.name
+        ? [hotspotConfig]
+        : [])
+    setHotspotPlans(parseHotspotPlans(hotspotSource))
   }, [data])
 
   const setStatus = (tab: TabKey, status?: SaveStatus) => {
@@ -343,6 +356,14 @@ export function SettingsPage() {
     saveConfig("sms", { ...data?.config, sms: smsConfig })
   }
 
+  const handleSaveHotspot = () =>
+    saveConfig("hotspot", {
+      hotspot: {
+        ...(data?.config?.hotspot ?? {}),
+        plans: buildHotspotPlans(hotspotPlans),
+      },
+    })
+
   const handleTestSms = () => {
     const smsConfig = buildSmsConfig()
     if (!smsConfig) return
@@ -481,6 +502,15 @@ export function SettingsPage() {
             onSave={handleSaveProvisioning}
             isSaving={savingTab === "provisioning"}
             status={saveStatuses.provisioning ?? null}
+          />
+        )}
+        {activeTab === "hotspot" && (
+          <HotspotSettingsTab
+            plans={hotspotPlans}
+            setPlans={setHotspotPlans}
+            onSave={handleSaveHotspot}
+            isSaving={savingTab === "hotspot"}
+            status={saveStatuses.hotspot ?? null}
           />
         )}
         {activeTab === "notifications" && (

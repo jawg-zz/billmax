@@ -1,4 +1,6 @@
 import { useState } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { QRCodeSVG } from "qrcode.react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import {
   generateVouchers,
@@ -6,6 +8,7 @@ import {
   getVoucherStats,
   revokeVoucher,
   sendVoucherSms,
+  hotspotRedeemUrl,
   type HotspotVoucher,
   type HotspotVoucherBatch,
 } from "@/services/hotspot"
@@ -22,7 +25,7 @@ import { EmptyState } from "@/components/ui/EmptyState"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { useToast } from "@/components/ui/Toaster"
 import {
-  Plus, Search, Copy, Printer, Ticket, Wifi, CheckCircle2, XCircle, Ban, MessageSquare,
+  Plus, Search, Copy, Printer, Ticket, Wifi, CheckCircle2, XCircle, Ban, MessageSquare, QrCode,
 } from "lucide-react"
 
 const FILTER_OPTIONS = [
@@ -103,6 +106,7 @@ export function HotspotVouchersPage() {
   const [lastBatch, setLastBatch] = useState<HotspotVoucherBatch | null>(null)
   const [smsTarget, setSmsTarget] = useState<HotspotVoucher | null>(null)
   const [smsPhone, setSmsPhone] = useState("")
+  const [qrTarget, setQrTarget] = useState<HotspotVoucher | null>(null)
 
   const { data: stats } = useQuery({
     queryKey: ["hotspot-voucher-stats"],
@@ -215,30 +219,48 @@ export function HotspotVouchersPage() {
       return
     }
     const cards = list
-      .map(
-        (v) => `<div class="voucher">
-          <div class="brand">BillMax WiFi</div>
-          <div class="code">${escapeHtml(v.code)}</div>
-          <div class="meta">${escapeHtml(v.plan_name)} · KES ${v.price.toLocaleString()}</div>
-          <div class="meta">${v.data_limit_mb ? `${v.data_limit_mb} MB` : "No data cap"} · ${
-            v.time_limit_minutes ? `${v.time_limit_minutes} min` : "No time limit"
-          }</div>
-          <div class="steps">Connect to BillMax WiFi, open any browser, then enter this code.</div>
-        </div>`,
-      )
+      .map((v) => {
+        const qr = renderToStaticMarkup(
+          <QRCodeSVG
+            value={hotspotRedeemUrl(v.code)}
+            size={120}
+            level="M"
+            marginSize={2}
+            bgColor="#ffffff"
+            fgColor="#000000"
+          />,
+        )
+        const validity = v.time_limit_minutes
+          ? `${v.time_limit_minutes} min`
+          : "No time limit"
+        const data = v.data_limit_mb ? `${v.data_limit_mb} MB` : "No data cap"
+        return `<div class="voucher">
+          <div class="info">
+            <div class="brand">BillMax WiFi</div>
+            <div class="code">${escapeHtml(v.code)}</div>
+            <div class="meta">${escapeHtml(v.plan_name)} · KSh ${v.price.toLocaleString()}</div>
+            <div class="meta">Validity: ${validity} · ${data}</div>
+            <div class="steps">Scan the QR code, or connect to BillMax WiFi, open any browser and enter this code.</div>
+          </div>
+          <div class="qr">${qr}</div>
+        </div>`
+      })
       .join("")
     win.document.write(
       `<html><head><title>${escapeHtml(title)}</title><style>
         @page{margin:12mm}
-        body{font-family:system-ui,-apple-system,sans-serif;padding:16px;color:#111827}
+        body{font-family:system-ui,-apple-system,sans-serif;padding:16px;color:#000;background:#fff}
         h1{font-size:18px;margin:0 0 4px}
-        .sub{font-size:12px;color:#6b7280;margin:0 0 16px}
+        .sub{font-size:12px;color:#333;margin:0 0 16px}
         .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
-        .voucher{border:1px dashed #9ca3af;border-radius:10px;padding:12px;break-inside:avoid}
-        .brand{font-size:10px;font-weight:700;color:#059669;text-transform:uppercase;letter-spacing:.06em}
-        .code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:20px;font-weight:800;letter-spacing:.12em;margin:6px 0}
-        .meta{font-size:11px;color:#374151;line-height:1.5}
-        .steps{font-size:10px;color:#6b7280;margin-top:6px}
+        .voucher{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px dashed #000;border-radius:10px;padding:12px;break-inside:avoid;background:#fff;color:#000}
+        .info{min-width:0;flex:1}
+        .brand{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}
+        .code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:18px;font-weight:800;letter-spacing:.1em;margin:6px 0}
+        .meta{font-size:11px;color:#000;line-height:1.5}
+        .steps{font-size:9px;color:#333;margin-top:6px}
+        .qr{flex:0 0 auto;background:#fff;padding:4px;border-radius:6px}
+        .qr svg{display:block;width:96px;height:96px;shape-rendering:crispEdges}
         @media print{body{padding:0}}
       </style></head><body>
         <h1>${escapeHtml(title)}</h1>
@@ -312,6 +334,14 @@ export function HotspotVouchersPage() {
       header: "",
       cell: (v) => (
         <div className="flex justify-end gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            title="Show QR"
+            onClick={() => setQrTarget(v)}
+          >
+            <QrCode className="h-4 w-4" />
+          </Button>
           {(v.status === "unused" || v.status === "active") && (
             <>
               <Button
@@ -597,6 +627,51 @@ export function HotspotVouchersPage() {
                 </Button>
               </div>
             </form>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog
+          open={!!qrTarget}
+          onOpenChange={(open) => {
+            if (!open) setQrTarget(null)
+          }}
+        >
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle>Voucher QR</DialogTitle>
+            </DialogHeader>
+            {qrTarget && (
+              <div className="space-y-4">
+                <div className="mx-auto w-fit rounded-xl border bg-white p-4">
+                  <QRCodeSVG
+                    value={hotspotRedeemUrl(qrTarget.code)}
+                    size={220}
+                    level="M"
+                    marginSize={2}
+                    bgColor="#ffffff"
+                    fgColor="#000000"
+                  />
+                </div>
+                <div className="text-center">
+                  <p className="font-mono text-lg font-bold tracking-wide">{qrTarget.code}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {qrTarget.plan_name} · KSh {qrTarget.price.toLocaleString()}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Scan with a phone camera to open the redeem page with this code prefilled.
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  onClick={() =>
+                    void copyText(hotspotRedeemUrl(qrTarget.code), "Redeem link copied")
+                  }
+                >
+                  <Copy className="mr-2 h-4 w-4" /> Copy redeem link
+                </Button>
+              </div>
+            )}
           </DialogContent>
         </Dialog>
       </div>

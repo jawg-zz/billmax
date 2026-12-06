@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { useSearchParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query"
 import {
   listHotspotPlans,
@@ -337,6 +338,8 @@ type Phase = "idle" | "pending" | "success" | "failed" | "timeout"
 export function HotspotPortalPage() {
   const [lang, setLang] = useState<Lang>("en")
   const copy = COPY[lang]
+  const [searchParams] = useSearchParams()
+  const codeParam = searchParams.get("code")?.trim() ?? ""
 
   const [tab, setTab] = useState<"buy" | "redeem">("buy")
 
@@ -543,6 +546,62 @@ export function HotspotPortalPage() {
       setActivateLoading(false)
     }
   }
+
+  const autoRedeemedRef = useRef("")
+  useEffect(() => {
+    const normalized = codeParam.trim().toUpperCase()
+    if (!normalized) return
+    setTab("redeem")
+    setRedeemCode(normalized)
+    if (autoRedeemedRef.current === normalized) return
+    autoRedeemedRef.current = normalized
+
+    let cancelled = false
+    let completed = false
+    const load = async () => {
+      setRedeemLoading(true)
+      setRedeemError("")
+      setRedeemNotice("")
+      try {
+        const found = await getHotspotVoucherStatus(normalized)
+        if (cancelled) return
+        setRedeemVoucher(found)
+        setRedeemCode(found.code)
+        if (found.status !== "unused") {
+          completed = true
+          return
+        }
+        try {
+          const activated = await redeemHotspotVoucher(found.code)
+          if (cancelled) return
+          setRedeemVoucher(activated)
+          setRedeemCode(activated.code)
+          setRedeemNotice(copy.connected)
+          completed = true
+        } catch (error) {
+          if (!cancelled) {
+            setRedeemError(friendlyError(errorDetail(error), copy))
+            completed = true
+          }
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setRedeemVoucher(null)
+          setRedeemError(friendlyError(errorDetail(error), copy))
+          completed = true
+        }
+      } finally {
+        if (!cancelled) setRedeemLoading(false)
+      }
+    }
+    void load()
+    return () => {
+      cancelled = true
+      if (!completed && autoRedeemedRef.current === normalized) {
+        autoRedeemedRef.current = ""
+      }
+    }
+  }, [codeParam, copy])
 
   const languageToggle = (
     <div className="flex items-center rounded-full border bg-muted p-0.5 text-xs" role="group" aria-label="Language">
